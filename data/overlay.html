@@ -278,17 +278,18 @@
       flex-shrink: 0;
     }
 
-    /* Track change transition */
-    .overlay.track-change .art-inner,
-    .overlay.track-change .info {
+    /* Track change transition (matches Pause/Play slide direction & feel) */
+    .overlay.track-out {
       opacity: 0;
-      transform: scale(0.96);
-      transition: opacity 0.18s ease, transform 0.18s ease;
+      transform: var(--hidden-transform);
+      transition:
+        opacity 0.24s cubic-bezier(0.4, 0, 1, 1),
+        transform 0.28s cubic-bezier(0.4, 0, 1, 1);
     }
 
     .art-inner,
     .info {
-      transition: opacity 0.28s ease, transform 0.28s ease;
+      transition: opacity 0.25s ease, transform 0.25s ease;
     }
 
     /* ─── THEME: VINYL ─── */
@@ -628,7 +629,8 @@
       let renderedTrackKey = null;
       let renderedArtVersion = -1;
       let hideTimer = null;
-      let isAnimatingChange = false;
+      let trackAnimTimer = null;
+      let animToken = 0;
       let sse = null;
       let reconnectTimer = null;
 
@@ -726,9 +728,9 @@
       }
 
       function showOverlay(temporary) {
-        overlay.classList.remove('hidden');
-        overlay.classList.add('visible');
         clearTimeout(hideTimer);
+        overlay.classList.remove('hidden', 'track-out');
+        overlay.classList.add('visible');
         if (temporary && settings.autoShow && settings.showDuration > 0) {
           hideTimer = setTimeout(() => {
             overlay.classList.remove('visible');
@@ -738,8 +740,10 @@
       }
 
       function hideOverlay() {
+        animToken++;
+        clearTimeout(trackAnimTimer);
         clearTimeout(hideTimer);
-        overlay.classList.remove('visible');
+        overlay.classList.remove('visible', 'track-out');
         overlay.classList.add('hidden');
       }
 
@@ -757,8 +761,9 @@
         }
       }
 
-      function renderArt() {
+      function renderArt(onReady) {
         if (state.artVersion === renderedArtVersion && (state.hasArt || !artInner.querySelector('img'))) {
+          if (onReady) onReady();
           return;
         }
         renderedArtVersion = state.artVersion;
@@ -766,26 +771,36 @@
           const url = `/api/art?v=${state.artVersion}`;
           const img = document.createElement('img');
           img.alt = '';
-          img.src = url;
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (onReady) onReady();
+          };
+          img.onload = finish;
           img.onerror = () => {
             artInner.innerHTML = '<span class="placeholder">&#9835;</span>';
             artEl.style.setProperty('--ambilight-img', 'none');
+            finish();
           };
+          img.src = url;
           artInner.replaceChildren(img);
           artEl.style.setProperty('--ambilight-img', `url('${url}')`);
+          if (img.complete) finish();
         } else {
           const ph = document.createElement('span');
           ph.className = 'placeholder';
           ph.textContent = '♫';
           artInner.replaceChildren(ph);
           artEl.style.setProperty('--ambilight-img', 'none');
+          if (onReady) onReady();
         }
       }
 
-      function applyStateContent(nextState) {
+      function applyStateContent(nextState, onArtReady) {
         titleEl.textContent = nextState.title || '';
         artistEl.textContent = nextState.artist || '';
-        renderArt();
+        renderArt(onArtReady);
         refreshAllMarquees();
       }
 
@@ -812,20 +827,38 @@
         const trackChanged = renderedTrackKey !== state.trackKey;
         if (trackChanged) {
           renderedTrackKey = state.trackKey;
-          if (settings.trackChangeAnim && overlay.classList.contains('visible') && prevTrackKey) {
-            if (!isAnimatingChange) {
-              isAnimatingChange = true;
-              overlay.classList.add('track-change');
-              setTimeout(() => {
-                applyStateContent(state);
-                overlay.classList.remove('track-change');
-                isAnimatingChange = false;
-              }, 190);
-            }
-          } else {
-            applyStateContent(state);
+          const shouldSlide = settings.trackChangeAnim && prevTrackKey &&
+            (overlay.classList.contains('visible') || overlay.classList.contains('track-out'));
+
+          if (shouldSlide) {
+            const myToken = ++animToken;
+            clearTimeout(trackAnimTimer);
+            clearTimeout(hideTimer);
+            overlay.classList.remove('visible', 'hidden');
+            overlay.classList.add('track-out');
+
+            trackAnimTimer = setTimeout(() => {
+              if (myToken !== animToken) return;
+              let revealed = false;
+              const reveal = () => {
+                if (revealed || myToken !== animToken) return;
+                revealed = true;
+                if (state.status === 'Playing') {
+                  showOverlay(true);
+                } else if (!settings.autoShow || settings.showDuration === 0) {
+                  hideOverlay();
+                } else {
+                  showOverlay(true);
+                }
+              };
+              applyStateContent(state, reveal);
+              // Safety cap so slow/failed image loads never stall the slide-in
+              trackAnimTimer = setTimeout(reveal, 180);
+            }, 280);
+            return;
           }
 
+          applyStateContent(state);
           if (isPlaying) {
             showOverlay(true);
           } else if (!settings.autoShow || settings.showDuration === 0) {
