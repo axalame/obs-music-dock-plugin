@@ -1,0 +1,202 @@
+name: Build & Release OBS Music Dock
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create GitHub Release with exe + zip'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  PLUGIN_VERSION: '2.0.0'
+  OBS_VERSION: '33.0.3'
+  OBS_DEPS_TAG: '2026-10-23'
+  OBS_QT6_TAG: '2026-10-23'
+
+jobs:
+  build-windows:
+    name: Build DLL + Inno Setup Installer (Windows x64)
+    runs-on: windows-2025-vs2026
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Derive version from tag (if tagged)
+        id: ver
+        run: |
+          $v = $env:PLUGIN_VERSION
+          if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') {
+            $v = $Matches[1]
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Plugin version: $v"
+
+      - name: Cache OBS 33.0.3 SDK & Qt6
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}\obs-sdk
+            ${{ runner.temp }}\obs-qt6
+          key: obs-sdk-${{ env.OBS_VERSION }}-deps-${{ env.OBS_DEPS_TAG }}-qt6-${{ env.OBS_QT6_TAG }}-x64-v1
+
+      - name: Build OBS 33.0.3 SDK (libobs + obs-frontend-api) and unpack Qt6
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = "$env:RUNNER_TEMP\obs-work"
+          $sdk  = "$env:RUNNER_TEMP\obs-sdk"
+          $qt   = "$env:RUNNER_TEMP\obs-qt6"
+          New-Item -ItemType Directory -Force -Path $work, "$sdk\include", "$sdk\lib", $qt | Out-Null
+
+          Write-Host "Downloading OBS Studio $env:OBS_VERSION sources..."
+          $obsZip = "$work\obs-src.zip"
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/archive/refs/tags/$env:OBS_VERSION.zip" -OutFile $obsZip
+          Expand-Archive -Path $obsZip -DestinationPath $work -Force
+          $obsSrc = "$work\obs-studio-$env:OBS_VERSION"
+
+          Write-Host "Downloading obs-deps ($env:OBS_DEPS_TAG)..."
+          $depsZip = "$work\obs-deps.zip"
+          $depsDir = "$work\obs-deps"
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-deps/releases/download/$env:OBS_DEPS_TAG/windows-deps-$env:OBS_DEPS_TAG-x64.zip" -OutFile $depsZip
+          Expand-Archive -Path $depsZip -DestinationPath $depsDir -Force
+
+          Write-Host "Downloading obs-deps Qt6 ($env:OBS_QT6_TAG)..."
+          $qtZip = "$work\obs-qt6.zip"
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-deps/releases/download/$env:OBS_QT6_TAG/windows-deps-qt6-$env:OBS_QT6_TAG-x64.zip" -OutFile $qtZip
+          Expand-Archive -Path $qtZip -DestinationPath $qt -Force
+
+          Write-Host "Configuring minimal OBS SDK (libobs + obs-frontend-api)..."
+          $obsBuild = "$work\obs-build"
+          cmake -S $obsSrc -B $obsBuild `
+            -G "Visual Studio 18 2026" -A x64,version=10.0.26100.0 -T v143,version=14.44 `
+            -DENABLE_FRONTEND=OFF `
+            -DENABLE_CORE_MODULES=OFF `
+            -DENABLE_SCRIPTING=OFF `
+            -DENABLE_HEVC=OFF `
+            -DENABLE_BROWSER=OFF `
+            -DENABLE_AJA=OFF `
+            -DENABLE_VST=OFF `
+            -DCMAKE_PREFIX_PATH="$depsDir;$qt"
+          if ($LASTEXITCODE -ne 0) { throw "OBS CMake configure failed" }
+
+          Write-Host "Building libobs and obs-frontend-api..."
+          cmake --build $obsBuild --config Release --target libobs obs-frontend-api --parallel
+          if ($LASTEXITCODE -ne 0) { throw "OBS SDK build failed" }
+
+          Write-Host "Collecting headers and import libs into $sdk..."
+          Copy-Item -Recurse -Force "$obsSrc\libobs\*" "$sdk\include\libobs"
+          Copy-Item -Force "$obsSrc\frontend\api\obs-frontend-api.h" "$sdk\include\obs-frontend-api.h"
+          Copy-Item -Force "$obsSrc\frontend\api\obs-frontend-api.h" "$sdk\include\libobs\obs-frontend-api.h"
+
+          # Generated config headers (obsconfig.h, etc.)
+          Get-ChildItem -Path "$obsBuild\config" -Filter "*.h" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item -Force $_.FullName "$sdk\include\$($_.Name)"
+            Copy-Item -Force $_.FullName "$sdk\include\libobs\$($_.Name)"
+          }
+          # Also check libobs build dir for generated headers
+          Get-ChildItem -Path "$obsBuild\libobs" -Filter "*.h" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item -Force $_.FullName "$sdk\include\$($_.Name)"
+            Copy-Item -Force $_.FullName "$sdk\include\libobs\$($_.Name)"
+          }
+
+          Copy-Item -Force "$obsBuild\libobs\Release\obs.lib" "$sdk\lib\obs.lib"
+          Copy-Item -Force "$obsBuild\frontend\api\Release\obs-frontend-api.lib" "$sdk\lib\obs-frontend-api.lib"
+
+          # Clean temporary downloads to keep runner tidy
+          Remove-Item -Recurse -Force $work
+
+      - name: Locate Qt6 CMake directory
+        id: qt-path
+        run: |
+          $qtRoot = "$env:RUNNER_TEMP\obs-qt6"
+          $cfg = Get-ChildItem -Path $qtRoot -Filter "Qt6Config.cmake" -Recurse | Select-Object -First 1
+          if (-not $cfg) { throw "Qt6Config.cmake not found under $qtRoot" }
+          $prefix = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $cfg.FullName))
+          "prefix=$prefix" >> $env:GITHUB_OUTPUT
+          Write-Host "Qt6 prefix: $prefix"
+
+      - name: Configure and build obs-music-dock.dll
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = "$env:RUNNER_TEMP\obs-sdk"
+          $qtPrefix = "${{ steps.qt-path.outputs.prefix }}"
+
+          cmake -S . -B build `
+            -G "Visual Studio 18 2026" -A x64,version=10.0.26100.0 -T v143,version=14.44 `
+            -DOBS_SDK_DIR="$sdk" `
+            -DCMAKE_PREFIX_PATH="$qtPrefix"
+          if ($LASTEXITCODE -ne 0) { throw "Plugin CMake configure failed" }
+
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "Plugin build failed" }
+
+          cmake --install build --config Release --prefix dist
+          if ($LASTEXITCODE -ne 0) { throw "Plugin install staging failed" }
+
+          Write-Host "Staged package contents:"
+          Get-ChildItem -Path dist -Recurse | Select-Object FullName, Length
+
+      - name: Create flat OBS 33+ ZIP archive
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $zipPath = "release\obs-music-dock-$v-windows-x64.zip"
+          Compress-Archive -Path "dist\obs-music-dock" -DestinationPath $zipPath -Force
+          Write-Host "Created $zipPath ($((Get-Item $zipPath).Length) bytes)"
+
+      - name: Build Inno Setup installer (.exe)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = "${{ steps.ver.outputs.version }}"
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) {
+              $isccPath = $candidate
+            } else {
+              Write-Host "Installing Inno Setup 6 via choco..."
+              choco install innosetup -y --no-progress
+              $isccPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          if (-not (Test-Path $isccPath)) { throw "ISCC.exe not found" }
+
+          & $isccPath "/DAppVersion=$v" "installer\obs-music-dock.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed" }
+
+          Write-Host "Release artifacts:"
+          Get-ChildItem -Path release | Select-Object Name, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-music-dock-${{ steps.ver.outputs.version }}-windows-x64
+          path: release/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: OBS Music Dock v${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: |
+            release/obs-music-dock-${{ steps.ver.outputs.version }}-setup.exe
+            release/obs-music-dock-${{ steps.ver.outputs.version }}-windows-x64.zip

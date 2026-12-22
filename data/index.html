@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OBS Music Dock — Remote</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --accent: #ff4757; --bg-img: none; }
+    body {
+      min-height: 100vh;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #0d1016;
+      color: #f0f3f8;
+      padding: 16px;
+      font-size: 13px;
+      overflow-x: hidden;
+    }
+    .bg-blur {
+      position: fixed;
+      inset: -20%;
+      background-image: var(--bg-img);
+      background-size: cover;
+      background-position: center;
+      filter: blur(55px) saturate(180%) brightness(0.32);
+      z-index: -1;
+      pointer-events: none;
+    }
+    .wrap { max-width: 440px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .hdr { display: flex; align-items: center; justify-content: space-between; }
+    .logo { font-size: 17px; font-weight: 800; letter-spacing: 0.8px; }
+    .conn { font-size: 11px; color: #f85149; font-weight: 600; }
+    .conn.ok { color: #3fb950; }
+    .card {
+      background: rgba(24, 28, 36, 0.72);
+      backdrop-filter: blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sec { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: rgba(255,255,255,0.55); margin-top: 4px; }
+    .player { display: flex; gap: 12px; align-items: center; }
+    .art {
+      width: 68px; height: 68px; border-radius: 14px; flex-shrink: 0;
+      background: #141820; overflow: hidden; display: flex; align-items: center; justify-content: center;
+      font-size: 26px; color: rgba(255,255,255,0.35);
+    }
+    .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .meta { flex: 1; min-width: 0; }
+    .title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .artist { font-size: 12px; color: rgba(255,255,255,0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 2px 0 6px; }
+    .badge { display: inline-block; font-size: 9px; font-weight: 700; padding: 2px 7px; border-radius: 99px; border: 1px solid #f78166; color: #f78166; }
+    .badge.play { border-color: #3fb950; color: #3fb950; }
+    .time { font-size: 10px; color: rgba(255,255,255,0.55); margin-left: 6px; font-variant-numeric: tabular-nums; }
+    .prog { height: 4px; background: rgba(255,255,255,0.14); border-radius: 99px; overflow: hidden; }
+    .prog-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 99px; }
+    .ctrls { display: flex; justify-content: center; align-items: center; gap: 14px; }
+    .cbtn {
+      width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(255,255,255,0.08); color: #fff; cursor: pointer; font-size: 14px;
+    }
+    .cbtn.play { width: 44px; height: 44px; background: #fff; color: #111; font-size: 16px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .row label { flex: 1; font-size: 12px; color: rgba(255,255,255,0.88); }
+    select, input[type="color"] {
+      background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); color: #fff;
+      border-radius: 8px; padding: 5px 8px; font-size: 12px;
+    }
+    input[type="range"] { width: 130px; accent-color: var(--accent); }
+    .val { width: 40px; text-align: right; font-size: 11px; color: rgba(255,255,255,0.7); font-variant-numeric: tabular-nums; }
+    .btn {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(255,255,255,0.08); color: #fff; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: rgba(255,255,255,0.15); }
+    .bl-list { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+    .bl-item { display: flex; align-items: center; gap: 8px; }
+    .hint { text-align: center; font-size: 11px; color: #79c0ff; min-height: 15px; }
+  </style>
+</head>
+<body>
+  <div class="bg-blur"></div>
+  <div class="wrap">
+    <div class="hdr">
+      <div class="logo">MUSIC DOCK</div>
+      <div class="conn" id="conn">● Подключение…</div>
+    </div>
+
+    <div class="card">
+      <div class="player">
+        <div class="art" id="art">♫</div>
+        <div class="meta">
+          <div class="title" id="title">Нет активного трека</div>
+          <div class="artist" id="artist">—</div>
+          <div><span class="badge" id="badge">PAUSED</span><span class="time" id="time"></span></div>
+        </div>
+      </div>
+      <div class="prog"><div class="prog-fill" id="progFill"></div></div>
+      <div class="ctrls">
+        <button class="cbtn" id="btnPrev" title="Предыдущий">⏮</button>
+        <button class="cbtn play" id="btnPlay" title="Пуск / Пауза">▶</button>
+        <button class="cbtn" id="btnNext" title="Следующий">⏭</button>
+      </div>
+    </div>
+
+    <div class="sec">Источник и чёрный список</div>
+    <div class="card">
+      <select id="sourceSelect"></select>
+      <div class="bl-list" id="blList"></div>
+    </div>
+
+    <div class="sec">Оформление</div>
+    <div class="card">
+      <div class="row">
+        <label for="theme">Тема</label>
+        <select id="theme">
+          <option value="aura">Стекло (Aura)</option>
+          <option value="vinyl">Винил</option>
+          <option value="minimal">Минимализм</option>
+          <option value="pill">Капсула (Pill)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="corner">Угол экрана</label>
+        <select id="corner">
+          <option value="bl">Слева снизу</option>
+          <option value="br">Справа снизу</option>
+          <option value="tl">Слева сверху</option>
+          <option value="tr">Справа сверху</option>
+        </select>
+      </div>
+      <div class="row"><label for="marginX">Отступ X</label><input type="range" id="marginX" min="0" max="300"><span class="val" id="marginXVal"></span></div>
+      <div class="row"><label for="marginY">Отступ Y</label><input type="range" id="marginY" min="0" max="300"><span class="val" id="marginYVal"></span></div>
+      <div class="row"><label for="scale">Масштаб</label><input type="range" id="scale" min="50" max="200"><span class="val" id="scaleVal"></span></div>
+      <div class="row"><label for="width">Ширина</label><input type="range" id="width" min="220" max="800" step="10"><span class="val" id="widthVal"></span></div>
+      <div class="row"><label for="borderRadius">Скругление</label><input type="range" id="borderRadius" min="0" max="50"><span class="val" id="borderRadiusVal"></span></div>
+      <div class="row"><label for="opacity">Прозрачность</label><input type="range" id="opacity" min="0" max="100"><span class="val" id="opacityVal"></span></div>
+      <div class="row"><label for="brightness">Яркость</label><input type="range" id="brightness" min="20" max="150"><span class="val" id="brightnessVal"></span></div>
+      <div class="row"><label for="bgColor">Цвет фона</label><input type="color" id="bgColor"></div>
+      <div class="row"><label for="accentColor">Акцент вручную</label><input type="color" id="accentColor"></div>
+      <div class="row"><label for="autoAccent">Авто-акцент из обложки</label><input type="checkbox" id="autoAccent"></div>
+      <div class="row"><label for="ambilight">Свечение Ambilight</label><input type="checkbox" id="ambilight"></div>
+      <div class="row"><label for="showEqualizer">Анимированный эквалайзер</label><input type="checkbox" id="showEqualizer"></div>
+      <div class="row"><label for="showProgress">Прогресс-бар и таймер</label><input type="checkbox" id="showProgress"></div>
+    </div>
+
+    <div class="sec">Показ и анимация</div>
+    <div class="card">
+      <div class="row"><label for="autoShow">Авто-скрытие</label><input type="checkbox" id="autoShow"></div>
+      <div class="row">
+        <label for="showDuration">Время показа</label>
+        <select id="showDuration">
+          <option value="3">3 секунды</option>
+          <option value="5">5 секунд</option>
+          <option value="10">10 секунд</option>
+          <option value="0">Всегда</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="animationDir">Направление</label>
+        <select id="animationDir">
+          <option value="auto">Авто (от края)</option>
+          <option value="left">Слева</option>
+          <option value="right">Справа</option>
+          <option value="bottom">Снизу</option>
+          <option value="top">Сверху</option>
+        </select>
+      </div>
+      <div class="row"><label for="trackChangeAnim">Анимация смены трека</label><input type="checkbox" id="trackChangeAnim"></div>
+      <button class="btn" id="btnTest">Показать оверлей (тест)</button>
+      <button class="btn" id="btnCopy">Скопировать ссылку Overlay</button>
+      <div class="hint" id="hint"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const $ = (id) => document.getElementById(id);
+      let settings = {};
+      let state = { availableApps: [], status: 'Stopped', artVersion: 0 };
+      let lastArtVersion = -1;
+      let lastAppsSig = '';
+
+      function formatTime(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      }
+
+      async function patchSettings(patch) {
+        try {
+          const r = await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch)
+          });
+          if (r.ok) {
+            settings = await r.json();
+            applySettingsUi();
+          }
+        } catch (_) {}
+      }
+
+      function applySettingsUi() {
+        $('theme').value = settings.theme || 'aura';
+        $('corner').value = settings.corner || 'bl';
+        $('marginX').value = settings.marginX ?? 24; $('marginXVal').textContent = `${$('marginX').value}px`;
+        $('marginY').value = settings.marginY ?? 24; $('marginYVal').textContent = `${$('marginY').value}px`;
+        $('scale').value = Math.round((settings.scale ?? 1) * 100); $('scaleVal').textContent = `${(settings.scale ?? 1).toFixed(2)}x`;
+        $('width').value = settings.width ?? 400; $('widthVal').textContent = `${$('width').value}px`;
+        $('borderRadius').value = settings.borderRadius ?? 20; $('borderRadiusVal').textContent = `${$('borderRadius').value}px`;
+        $('opacity').value = settings.opacity ?? 80; $('opacityVal').textContent = `${$('opacity').value}%`;
+        $('brightness').value = settings.brightness ?? 100; $('brightnessVal').textContent = `${$('brightness').value}%`;
+        $('bgColor').value = settings.bgColor || '#161b22';
+        $('accentColor').value = settings.accentColor || '#ff4757';
+        $('accentColor').disabled = !!settings.autoAccent;
+        $('autoAccent').checked = !!settings.autoAccent;
+        $('ambilight').checked = !!settings.ambilight;
+        $('showEqualizer').checked = !!settings.showEqualizer;
+        $('showProgress').checked = !!settings.showProgress;
+        $('autoShow').checked = !!settings.autoShow;
+        $('showDuration').value = String(settings.showDuration ?? 5);
+        $('animationDir').value = settings.animationDir || 'auto';
+        $('trackChangeAnim').checked = settings.trackChangeAnim !== false;
+        const eff = settings.autoAccent ? (state.accentColor || settings.accentColor || '#ff4757') : (settings.accentColor || '#ff4757');
+        document.documentElement.style.setProperty('--accent', eff);
+        renderApps();
+      }
+
+      function renderApps() {
+        const apps = state.availableApps || [];
+        const bl = settings.blacklist || [];
+        const sig = `${settings.source}|${bl.join(',')}|${apps.map(a => `${a.id}:${a.playing}`).join(',')}`;
+        if (sig === lastAppsSig) return;
+        lastAppsSig = sig;
+
+        const sel = $('sourceSelect');
+        sel.replaceChildren();
+        const autoOpt = document.createElement('option');
+        autoOpt.value = 'auto';
+        autoOpt.textContent = 'Авто (приоритет активному)';
+        sel.appendChild(autoOpt);
+
+        apps.forEach(a => {
+          const opt = document.createElement('option');
+          opt.value = a.id;
+          opt.textContent = a.name + (a.playing ? ' ●' : '') + (bl.includes(a.id) ? ' (скрыт)' : '');
+          sel.appendChild(opt);
+        });
+        sel.value = apps.some(a => a.id === settings.source) ? settings.source : 'auto';
+
+        const list = $('blList');
+        list.replaceChildren();
+        const entries = new Map();
+        apps.forEach(a => entries.set(a.id, a.name + (a.playing ? ' ●' : '')));
+        bl.forEach(id => { if (!entries.has(id)) entries.set(id, id); });
+
+        if (entries.size === 0) {
+          const empty = document.createElement('div');
+          empty.style.color = 'rgba(255,255,255,0.45)';
+          empty.textContent = 'Активные плееры не обнаружены';
+          list.appendChild(empty);
+          return;
+        }
+
+        entries.forEach((name, id) => {
+          const lbl = document.createElement('label');
+          lbl.className = 'bl-item';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = bl.includes(id);
+          cb.addEventListener('change', () => {
+            const next = new Set(settings.blacklist || []);
+            if (cb.checked) next.add(id); else next.delete(id);
+            patchSettings({ blacklist: Array.from(next) });
+          });
+          const span = document.createElement('span');
+          span.textContent = name;
+          span.title = id;
+          lbl.appendChild(cb);
+          lbl.appendChild(span);
+          list.appendChild(lbl);
+        });
+      }
+
+      function applyStateUi() {
+        $('title').textContent = state.title || 'Нет активного трека';
+        $('artist').textContent = state.artist
+          ? (state.appName ? `${state.artist} · ${state.appName}` : state.artist)
+          : (state.appName || '—');
+
+        const playing = state.status === 'Playing';
+        const badge = $('badge');
+        badge.textContent = playing ? 'PLAYING' : (state.status === 'Paused' ? 'PAUSED' : 'STOPPED');
+        badge.classList.toggle('play', playing);
+        $('btnPlay').textContent = playing ? '⏸' : '▶';
+
+        const eff = settings.autoAccent ? (state.accentColor || settings.accentColor || '#ff4757') : (settings.accentColor || '#ff4757');
+        document.documentElement.style.setProperty('--accent', eff);
+
+        if (state.artVersion !== lastArtVersion) {
+          lastArtVersion = state.artVersion;
+          const artBox = $('art');
+          if (state.hasArt) {
+            const url = `/api/art?v=${state.artVersion}`;
+            const img = document.createElement('img');
+            img.src = url;
+            img.alt = '';
+            artBox.replaceChildren(img);
+            document.documentElement.style.setProperty('--bg-img', `url('${url}')`);
+          } else {
+            artBox.textContent = '♫';
+            document.documentElement.style.setProperty('--bg-img', 'none');
+          }
+        }
+        renderApps();
+      }
+
+      function tickProgress() {
+        if (state.durationMs > 0) {
+          let pos = Number(state.positionMs || 0);
+          if (state.status === 'Playing' && state.sampledAtMs > 0) {
+            pos += Math.max(0, Date.now() - state.sampledAtMs);
+          }
+          pos = Math.max(0, Math.min(state.durationMs, pos));
+          $('progFill').style.width = `${((pos / state.durationMs) * 100).toFixed(2)}%`;
+          $('time').textContent = `${formatTime(pos)} / ${formatTime(state.durationMs)}`;
+        } else {
+          $('progFill').style.width = '0%';
+          $('time').textContent = '';
+        }
+        requestAnimationFrame(tickProgress);
+      }
+
+      // Wire controls
+      $('btnPrev').onclick = () => fetch('/api/control/prev', { method: 'POST' });
+      $('btnPlay').onclick = () => fetch('/api/control/playpause', { method: 'POST' });
+      $('btnNext').onclick = () => fetch('/api/control/next', { method: 'POST' });
+      $('btnTest').onclick = () => {
+        fetch('/api/test', { method: 'POST' });
+        $('hint').textContent = 'Тестовый показ отправлен';
+      };
+      $('btnCopy').onclick = () => {
+        const url = `${location.origin}/overlay.html`;
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(url).then(() => {
+            $('hint').textContent = `Скопировано: ${url}`;
+          }).catch(() => { $('hint').textContent = url; });
+        } else {
+          $('hint').textContent = url;
+        }
+      };
+
+      $('sourceSelect').onchange = (e) => patchSettings({ source: e.target.value });
+      $('theme').onchange = (e) => patchSettings({ theme: e.target.value });
+      $('corner').onchange = (e) => patchSettings({ corner: e.target.value });
+      $('showDuration').onchange = (e) => patchSettings({ showDuration: parseInt(e.target.value, 10) });
+      $('animationDir').onchange = (e) => patchSettings({ animationDir: e.target.value });
+      $('bgColor').oninput = (e) => patchSettings({ bgColor: e.target.value });
+      $('accentColor').oninput = (e) => patchSettings({ accentColor: e.target.value, autoAccent: false });
+
+      ['autoAccent', 'ambilight', 'showEqualizer', 'showProgress', 'autoShow', 'trackChangeAnim'].forEach(id => {
+        $(id).onchange = (e) => patchSettings({ [id]: e.target.checked });
+      });
+
+      ['marginX', 'marginY', 'width', 'borderRadius', 'opacity', 'brightness'].forEach(id => {
+        $(id).oninput = (e) => {
+          const v = parseInt(e.target.value, 10);
+          $(`${id}Val`).textContent = `${v}${id === 'opacity' || id === 'brightness' ? '%' : 'px'}`;
+          patchSettings({ [id]: v });
+        };
+      });
+      $('scale').oninput = (e) => {
+        const v = parseInt(e.target.value, 10) / 100;
+        $('scaleVal').textContent = `${v.toFixed(2)}x`;
+        patchSettings({ scale: v });
+      };
+
+      function connect() {
+        const sse = new EventSource('/api/events');
+        sse.onopen = () => {
+          $('conn').textContent = '● Онлайн';
+          $('conn').classList.add('ok');
+        };
+        sse.addEventListener('settings', (ev) => {
+          settings = JSON.parse(ev.data);
+          applySettingsUi();
+        });
+        sse.addEventListener('state', (ev) => {
+          state = JSON.parse(ev.data);
+          applyStateUi();
+        });
+        sse.onerror = () => {
+          $('conn').textContent = '● Переподключение…';
+          $('conn').classList.remove('ok');
+          sse.close();
+          setTimeout(connect, 1500);
+        };
+      }
+
+      connect();
+      requestAnimationFrame(tickProgress);
+    })();
+  </script>
+</body>
+</html>

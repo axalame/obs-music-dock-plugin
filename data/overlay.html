@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OBS Music Dock — Overlay</title>
+  <style>
+    :root {
+      --scale: 1;
+      --widget-width: 400px;
+      --margin-x: 24px;
+      --margin-y: 24px;
+      --bg-rgba: rgba(22, 27, 34, 0.8);
+      --accent: #ff4757;
+      --brightness: 1;
+      --radius: 20px;
+      --hidden-transform: translateX(-120px) scale(0.95);
+      --visible-transform: translate(0, 0) scale(var(--scale));
+      --origin: bottom left;
+      --ambilight-display: block;
+      --ambilight-img: none;
+    }
+
+    *, *::before, *::after {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .anchor {
+      position: fixed;
+      pointer-events: none;
+      bottom: var(--margin-y);
+      left: var(--margin-x);
+      --origin: bottom left;
+    }
+
+    .anchor[data-corner="bl"] { top: auto; right: auto; bottom: var(--margin-y); left: var(--margin-x); --origin: bottom left; }
+    .anchor[data-corner="br"] { top: auto; left: auto; bottom: var(--margin-y); right: var(--margin-x); --origin: bottom right; }
+    .anchor[data-corner="tl"] { bottom: auto; right: auto; top: var(--margin-y); left: var(--margin-x); --origin: top left; }
+    .anchor[data-corner="tr"] { bottom: auto; left: auto; top: var(--margin-y); right: var(--margin-x); --origin: top right; }
+
+    .overlay {
+      position: relative;
+      width: var(--widget-width);
+      max-width: calc(100vw - 32px);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 18px 12px 12px;
+      border-radius: var(--radius);
+      background: var(--bg-rgba);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-top-color: rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      filter: brightness(var(--brightness));
+      transform-origin: var(--origin);
+      opacity: 0;
+      transform: var(--hidden-transform);
+      transition:
+        opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 0.35s ease,
+        border-radius 0.25s ease,
+        width 0.25s ease;
+    }
+
+    .overlay.visible {
+      opacity: 1;
+      transform: var(--visible-transform);
+    }
+
+    .overlay.hidden {
+      opacity: 0;
+      transform: var(--hidden-transform);
+    }
+
+    /* Ambilight glow behind cover */
+    .art {
+      position: relative;
+      width: 68px;
+      height: 68px;
+      flex-shrink: 0;
+      border-radius: max(6px, calc(var(--radius) * 0.68));
+      background: #12141a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .art::before {
+      content: "";
+      display: var(--ambilight-display);
+      position: absolute;
+      inset: -26%;
+      background-image: var(--ambilight-img);
+      background-size: cover;
+      background-position: center;
+      filter: blur(24px) saturate(2.2) brightness(1.15);
+      opacity: 0.72;
+      z-index: 0;
+      border-radius: 50%;
+      animation: haloSpin 14s linear infinite;
+      pointer-events: none;
+    }
+
+    .overlay.paused .art::before {
+      animation-play-state: paused;
+      opacity: 0.38;
+    }
+
+    @keyframes haloSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .art-inner {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #12141a;
+    }
+
+    .art img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .art .placeholder {
+      font-size: 26px;
+      color: rgba(255, 255, 255, 0.35);
+      user-select: none;
+    }
+
+    /* Info section */
+    .info {
+      position: relative;
+      z-index: 2;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .top-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .marquee-box {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .title {
+      display: inline-block;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.28;
+      color: #ffffff;
+      letter-spacing: -0.2px;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+      will-change: transform;
+    }
+
+    .artist {
+      display: inline-block;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.25;
+      color: rgba(255, 255, 255, 0.74);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+      will-change: transform;
+    }
+
+    @keyframes marqueeScroll {
+      0%, 16% { transform: translateX(0); }
+      84%, 100% { transform: translateX(var(--scroll-dist, 0px)); }
+    }
+
+    /* Equalizer (3 subtle animated bars) */
+    .eq {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+
+    .eq.hidden-el {
+      display: none;
+    }
+
+    .eq span {
+      display: block;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--accent);
+      transition: background-color 0.4s ease;
+      animation: eqBounce 0.9s ease-in-out infinite alternate;
+    }
+
+    .eq span:nth-child(1) { height: 5px; animation-duration: 0.72s; animation-delay: 0s; }
+    .eq span:nth-child(2) { height: 12px; animation-duration: 0.58s; animation-delay: -0.2s; }
+    .eq span:nth-child(3) { height: 7px; animation-duration: 0.85s; animation-delay: -0.4s; }
+
+    .overlay.paused .eq span {
+      animation-play-state: paused;
+      height: 3px !important;
+      opacity: 0.55;
+      transition: height 0.25s ease, opacity 0.25s ease, background-color 0.4s ease;
+    }
+
+    @keyframes eqBounce {
+      0% { height: 3px; }
+      100% { height: 13px; }
+    }
+
+    /* Progress bar + time */
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .progress-wrap.hidden-el {
+      display: none;
+    }
+
+    .progress-track {
+      flex: 1;
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      transition: background-color 0.4s ease, box-shadow 0.4s ease;
+    }
+
+    .time-text {
+      font-size: 10px;
+      font-variant-numeric: tabular-nums;
+      color: rgba(255, 255, 255, 0.62);
+      flex-shrink: 0;
+    }
+
+    /* Track change transition */
+    .overlay.track-change .art-inner,
+    .overlay.track-change .info {
+      opacity: 0;
+      transform: scale(0.96);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .art-inner,
+    .info {
+      transition: opacity 0.28s ease, transform 0.28s ease;
+    }
+
+    /* ─── THEME: VINYL ─── */
+    .overlay.theme-vinyl {
+      padding: 12px 22px 12px 12px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    }
+
+    .overlay.theme-vinyl .art {
+      border-radius: 50%;
+      width: 72px;
+      height: 72px;
+    }
+
+    .overlay.theme-vinyl .art-inner {
+      border-radius: 50%;
+      border: 5px solid #121215;
+      box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.12);
+      animation: vinylSpin 5.5s linear infinite;
+    }
+
+    .overlay.theme-vinyl .art-inner::after {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #0d0e12;
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      z-index: 4;
+    }
+
+    .overlay.theme-vinyl.paused .art-inner {
+      animation-play-state: paused;
+    }
+
+    @keyframes vinylSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* ─── THEME: MINIMAL ─── */
+    .overlay.theme-minimal {
+      border: none;
+      border-left: 4px solid var(--accent);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+      padding: 10px 16px 10px 14px;
+      transition:
+        opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 0.35s ease,
+        border-color 0.4s ease;
+    }
+
+    .overlay.theme-minimal .art {
+      width: 50px;
+      height: 50px;
+      border-radius: 6px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    .overlay.theme-minimal .title { font-size: 15px; }
+    .overlay.theme-minimal .artist { font-size: 12px; }
+
+    /* ─── THEME: PILL ─── */
+    .overlay.theme-pill {
+      padding: 7px 18px 7px 8px;
+      gap: 11px;
+      border-radius: 999px;
+    }
+
+    .overlay.theme-pill .art {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+    }
+
+    .overlay.theme-pill .title { font-size: 14px; }
+    .overlay.theme-pill .artist { font-size: 11.5px; }
+    .overlay.theme-pill .progress-wrap { margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <div class="anchor" id="anchor" data-corner="bl">
+    <div class="overlay hidden" id="overlay">
+      <div class="art" id="art">
+        <div class="art-inner" id="artInner">
+          <span class="placeholder">&#9835;</span>
+        </div>
+      </div>
+      <div class="info">
+        <div class="top-line">
+          <div class="marquee-box" id="titleBox">
+            <div class="title" id="title"></div>
+          </div>
+          <div class="eq" id="eq" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+        </div>
+        <div class="marquee-box" id="artistBox">
+          <div class="artist" id="artist"></div>
+        </div>
+        <div class="progress-wrap" id="progressWrap">
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <span class="time-text" id="timeText"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const anchor = document.getElementById('anchor');
+      const overlay = document.getElementById('overlay');
+      const artEl = document.getElementById('art');
+      const artInner = document.getElementById('artInner');
+      const titleBox = document.getElementById('titleBox');
+      const artistBox = document.getElementById('artistBox');
+      const titleEl = document.getElementById('title');
+      const artistEl = document.getElementById('artist');
+      const eqEl = document.getElementById('eq');
+      const progressWrap = document.getElementById('progressWrap');
+      const progressFill = document.getElementById('progressFill');
+      const timeText = document.getElementById('timeText');
+
+      let settings = {
+        theme: 'aura',
+        corner: 'bl',
+        marginX: 24,
+        marginY: 24,
+        scale: 1.0,
+        width: 400,
+        bgColor: '#161b22',
+        opacity: 80,
+        brightness: 100,
+        borderRadius: 20,
+        autoAccent: true,
+        accentColor: '#ff4757',
+        ambilight: true,
+        showEqualizer: true,
+        showProgress: true,
+        autoShow: true,
+        showDuration: 5,
+        animationDir: 'auto',
+        trackChangeAnim: true
+      };
+
+      let state = {
+        trackKey: '',
+        title: '',
+        artist: '',
+        status: 'Stopped',
+        positionMs: 0,
+        durationMs: 0,
+        sampledAtMs: 0,
+        artVersion: 0,
+        hasArt: false,
+        accentColor: '#ff4757'
+      };
+
+      let renderedTrackKey = null;
+      let renderedArtVersion = -1;
+      let hideTimer = null;
+      let isAnimatingChange = false;
+      let sse = null;
+      let reconnectTimer = null;
+
+      function hexToRgba(hex, opacityPct) {
+        let clean = String(hex || '#161b22').trim().replace('#', '');
+        if (clean.length === 3) {
+          clean = clean.split('').map(c => c + c).join('');
+        }
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        const a = Math.max(0, Math.min(100, Number(opacityPct ?? 80))) / 100;
+        return `rgba(${Number.isFinite(r) ? r : 22}, ${Number.isFinite(g) ? g : 27}, ${Number.isFinite(b) ? b : 34}, ${a})`;
+      }
+
+      function computeHiddenTransform(dir, corner, scale) {
+        let d = dir || 'auto';
+        if (d === 'auto') {
+          d = (corner === 'br' || corner === 'tr') ? 'right' : 'left';
+        }
+        const s = (scale * 0.94).toFixed(3);
+        switch (d) {
+          case 'right': return `translateX(120px) scale(${s})`;
+          case 'top': return `translateY(-90px) scale(${s})`;
+          case 'bottom': return `translateY(90px) scale(${s})`;
+          case 'left':
+          default: return `translateX(-120px) scale(${s})`;
+        }
+      }
+
+      function formatTime(ms) {
+        const clamped = Math.max(0, Math.floor(ms / 1000));
+        const m = Math.floor(clamped / 60);
+        const s = clamped % 60;
+        return `${m}:${String(s).padStart(2, '0')}`;
+      }
+
+      function refreshMarquee(container, el) {
+        el.style.animation = 'none';
+        el.style.transform = 'translateX(0)';
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const cw = container.clientWidth;
+            const sw = el.scrollWidth;
+            if (cw > 0 && sw > cw + 2) {
+              const dist = sw - cw;
+              const duration = Math.max(3600, dist * 32);
+              el.style.setProperty('--scroll-dist', `-${dist}px`);
+              el.style.animation = `marqueeScroll ${duration}ms linear infinite alternate`;
+            }
+          });
+        });
+      }
+
+      function refreshAllMarquees() {
+        refreshMarquee(titleBox, titleEl);
+        refreshMarquee(artistBox, artistEl);
+      }
+
+      function applySettings() {
+        const root = document.documentElement;
+        const scale = Math.max(0.5, Math.min(2.0, Number(settings.scale || 1)));
+        const width = Math.max(220, Math.min(800, Number(settings.width || 400)));
+        const radius = Math.max(0, Math.min(60, Number(settings.borderRadius ?? 20)));
+        const brightness = Math.max(20, Math.min(150, Number(settings.brightness ?? 100))) / 100;
+        const corner = settings.corner || 'bl';
+        const effectiveAccent = settings.autoAccent
+          ? (state.accentColor || settings.accentColor || '#ff4757')
+          : (settings.accentColor || '#ff4757');
+
+        anchor.setAttribute('data-corner', corner);
+        root.style.setProperty('--scale', String(scale));
+        root.style.setProperty('--widget-width', `${width}px`);
+        root.style.setProperty('--margin-x', `${Number(settings.marginX ?? 24)}px`);
+        root.style.setProperty('--margin-y', `${Number(settings.marginY ?? 24)}px`);
+        root.style.setProperty('--bg-rgba', hexToRgba(settings.bgColor, settings.opacity));
+        root.style.setProperty('--brightness', String(brightness));
+        root.style.setProperty('--radius', `${radius}px`);
+        root.style.setProperty('--accent', effectiveAccent);
+        root.style.setProperty('--ambilight-display', settings.ambilight ? 'block' : 'none');
+        root.style.setProperty('--hidden-transform', computeHiddenTransform(settings.animationDir, corner, scale));
+        root.style.setProperty('--visible-transform', `translate(0, 0) scale(${scale})`);
+
+        overlay.classList.remove('theme-aura', 'theme-vinyl', 'theme-minimal', 'theme-pill');
+        if (settings.theme && settings.theme !== 'aura') {
+          overlay.classList.add(`theme-${settings.theme}`);
+        }
+
+        eqEl.classList.toggle('hidden-el', !settings.showEqualizer);
+        updateVisibilityForSettings();
+        refreshAllMarquees();
+      }
+
+      function showOverlay(temporary) {
+        overlay.classList.remove('hidden');
+        overlay.classList.add('visible');
+        clearTimeout(hideTimer);
+        if (temporary && settings.autoShow && settings.showDuration > 0) {
+          hideTimer = setTimeout(() => {
+            overlay.classList.remove('visible');
+            overlay.classList.add('hidden');
+          }, settings.showDuration * 1000);
+        }
+      }
+
+      function hideOverlay() {
+        clearTimeout(hideTimer);
+        overlay.classList.remove('visible');
+        overlay.classList.add('hidden');
+      }
+
+      function updateVisibilityForSettings() {
+        if (!state.title) {
+          return;
+        }
+        const isPlaying = state.status === 'Playing';
+        if (!settings.autoShow || settings.showDuration === 0) {
+          if (isPlaying) {
+            showOverlay(false);
+          } else {
+            hideOverlay();
+          }
+        }
+      }
+
+      function renderArt() {
+        if (state.artVersion === renderedArtVersion && (state.hasArt || !artInner.querySelector('img'))) {
+          return;
+        }
+        renderedArtVersion = state.artVersion;
+        if (state.hasArt) {
+          const url = `/api/art?v=${state.artVersion}`;
+          const img = document.createElement('img');
+          img.alt = '';
+          img.src = url;
+          img.onerror = () => {
+            artInner.innerHTML = '<span class="placeholder">&#9835;</span>';
+            artEl.style.setProperty('--ambilight-img', 'none');
+          };
+          artInner.replaceChildren(img);
+          artEl.style.setProperty('--ambilight-img', `url('${url}')`);
+        } else {
+          const ph = document.createElement('span');
+          ph.className = 'placeholder';
+          ph.textContent = '♫';
+          artInner.replaceChildren(ph);
+          artEl.style.setProperty('--ambilight-img', 'none');
+        }
+      }
+
+      function applyStateContent(nextState) {
+        titleEl.textContent = nextState.title || '';
+        artistEl.textContent = nextState.artist || '';
+        renderArt();
+        refreshAllMarquees();
+      }
+
+      function handleStateUpdate(nextState) {
+        const prevTrackKey = state.trackKey;
+        const prevPlaying = state.status === 'Playing';
+        state = Object.assign({}, state, nextState);
+
+        const effectiveAccent = settings.autoAccent
+          ? (state.accentColor || settings.accentColor || '#ff4757')
+          : (settings.accentColor || '#ff4757');
+        document.documentElement.style.setProperty('--accent', effectiveAccent);
+
+        const isPlaying = state.status === 'Playing';
+        overlay.classList.toggle('paused', !isPlaying);
+
+        if (!state.title) {
+          renderedTrackKey = null;
+          hideOverlay();
+          renderArt();
+          return;
+        }
+
+        const trackChanged = renderedTrackKey !== state.trackKey;
+        if (trackChanged) {
+          renderedTrackKey = state.trackKey;
+          if (settings.trackChangeAnim && overlay.classList.contains('visible') && prevTrackKey) {
+            if (!isAnimatingChange) {
+              isAnimatingChange = true;
+              overlay.classList.add('track-change');
+              setTimeout(() => {
+                applyStateContent(state);
+                overlay.classList.remove('track-change');
+                isAnimatingChange = false;
+              }, 190);
+            }
+          } else {
+            applyStateContent(state);
+          }
+
+          if (isPlaying) {
+            showOverlay(true);
+          } else if (!settings.autoShow || settings.showDuration === 0) {
+            hideOverlay();
+          }
+        } else {
+          renderArt();
+          if (isPlaying && !prevPlaying) {
+            showOverlay(settings.autoShow && settings.showDuration > 0);
+          } else if (!isPlaying && (!settings.autoShow || settings.showDuration === 0)) {
+            hideOverlay();
+          }
+        }
+      }
+
+      function updateProgressLoop() {
+        const showProg = settings.showProgress && state.durationMs > 0 && state.title;
+        progressWrap.classList.toggle('hidden-el', !showProg);
+        if (showProg) {
+          let pos = Number(state.positionMs || 0);
+          if (state.status === 'Playing' && state.sampledAtMs > 0) {
+            pos += Math.max(0, Date.now() - state.sampledAtMs);
+          }
+          pos = Math.max(0, Math.min(state.durationMs, pos));
+          const pct = (pos / state.durationMs) * 100;
+          progressFill.style.width = `${pct.toFixed(2)}%`;
+          timeText.textContent = `${formatTime(pos)} / ${formatTime(state.durationMs)}`;
+        }
+        requestAnimationFrame(updateProgressLoop);
+      }
+
+      function handleTestTrigger() {
+        if (!state.title) {
+          applyStateContent({
+            title: 'Music Dock Overlay',
+            artist: 'Тестовый предпросмотр'
+          });
+        }
+        overlay.classList.remove('hidden');
+        overlay.classList.add('visible');
+        clearTimeout(hideTimer);
+        const dur = settings.showDuration > 0 ? settings.showDuration : 5;
+        hideTimer = setTimeout(() => {
+          if (!state.title || (settings.autoShow && settings.showDuration > 0) || state.status !== 'Playing') {
+            overlay.classList.remove('visible');
+            overlay.classList.add('hidden');
+          }
+        }, dur * 1000);
+      }
+
+      async function fetchInitialSnapshot() {
+        try {
+          const [sr, tr] = await Promise.all([fetch('/api/settings'), fetch('/api/state')]);
+          if (sr.ok) {
+            settings = Object.assign({}, settings, await sr.json());
+            applySettings();
+          }
+          if (tr.ok) {
+            handleStateUpdate(await tr.json());
+          }
+        } catch (_) {}
+      }
+
+      function connectSse() {
+        if (sse) {
+          sse.close();
+          sse = null;
+        }
+        clearTimeout(reconnectTimer);
+
+        sse = new EventSource('/api/events');
+        sse.addEventListener('settings', (ev) => {
+          try {
+            settings = Object.assign({}, settings, JSON.parse(ev.data));
+            applySettings();
+          } catch (_) {}
+        });
+        sse.addEventListener('state', (ev) => {
+          try {
+            handleStateUpdate(JSON.parse(ev.data));
+          } catch (_) {}
+        });
+        sse.addEventListener('test', () => {
+          handleTestTrigger();
+        });
+        sse.onerror = () => {
+          if (sse) {
+            sse.close();
+            sse = null;
+          }
+          reconnectTimer = setTimeout(connectSse, 1500);
+        };
+      }
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => refreshAllMarquees());
+        ro.observe(overlay);
+      }
+
+      applySettings();
+      fetchInitialSnapshot().then(connectSse);
+      requestAnimationFrame(updateProgressLoop);
+    })();
+  </script>
+</body>
+</html>
