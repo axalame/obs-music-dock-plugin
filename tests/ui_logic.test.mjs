@@ -27,6 +27,15 @@ for (const cpp of cppFiles) {
 }
 console.log(`PASS: CMakeLists.txt references all ${cppFiles.length} C++ sources`);
 
+const expectedThemes = ['card', 'bar', 'backdrop', 'float'];
+const overlayHtml = fs.readFileSync('data/overlay.html', 'utf8');
+const indexHtml = fs.readFileSync('data/index.html', 'utf8');
+for (const t of expectedThemes) {
+  assert.ok(overlayHtml.includes(`.overlay.theme-${t}`), `overlay.html missing .overlay.theme-${t}`);
+  assert.ok(indexHtml.includes(`value="${t}"`), `index.html missing theme option ${t}`);
+}
+console.log('PASS: all 4 new glass themes registered in overlay.html & index.html');
+
 // Verify Inno Setup script exists and handles both OBS 33+ and legacy
 const iss = fs.readFileSync('installer/obs-music-dock.iss', 'utf8');
 assert.ok(iss.includes('MajorVer >= 33'), 'ISS missing OBS 33 version check');

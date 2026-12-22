@@ -2,7 +2,7 @@
 ; Automatically detects OBS Studio version (33+ flat ProgramData layout vs legacy <33 vs portable).
 
 #ifndef AppVersion
-  #define AppVersion "2.0.1"
+  #define AppVersion "2.1.0"
 #endif
 
 #define AppName "OBS Music Dock"

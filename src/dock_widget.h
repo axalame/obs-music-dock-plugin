@@ -1,7 +1,8 @@
 #pragma once
 
-#include <QWidget>
+#include <QImage>
 #include <QString>
+#include <QWidget>
 
 #include <cstdint>
 #include <string>
@@ -16,11 +17,24 @@ class QComboBox;
 class QLabel;
 class QProgressBar;
 class QPushButton;
+class QShowEvent;
 class QSlider;
 class QTimer;
 class QVBoxLayout;
 
 namespace obs_music_dock {
+
+class AmbientBackdropWidget : public QWidget {
+public:
+    explicit AmbientBackdropWidget(QWidget* parent = nullptr);
+    void SetBackdropImage(const QImage& source);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    QImage blurred_;
+};
 
 class DockWidget : public QWidget {
     Q_OBJECT
@@ -44,7 +58,7 @@ protected:
 
 private:
     void BuildUi();
-    void ApplyThemeStyle();
+    void ApplyThemeStyle(const std::string& accentHex);
     void RefreshFromSettings();
     void RefreshMediaPreview();
     void RebuildBlacklistUi(const std::vector<AppInfo>& apps, const Settings& settings);
@@ -53,7 +67,7 @@ private:
     void AddOrUpdateOverlaySource();
     void CopyOverlayUrl();
     void UpdateServerStatus();
-    void UpdateColorButtonStyle(QPushButton* btn, const std::string& hexColor);
+    void UpdateColorSwatchButton(QPushButton* btn, const std::string& hexColor);
 
     SettingsStore& settingsStore_;
     MediaController& mediaController_;
@@ -61,9 +75,12 @@ private:
 
     bool updatingUi_ = false;
     uint64_t lastArtVersion_ = 0;
+    std::string lastAccentApplied_;
     QString lastAppsSignature_;
     std::string overlayUrl_;
     MediaState lastState_;
+
+    AmbientBackdropWidget* backdrop_ = nullptr;
 
     // Header / Server
     QLabel* serverStatusLabel_ = nullptr;
@@ -81,7 +98,6 @@ private:
     // Sources & Blacklist
     QComboBox* sourceCombo_ = nullptr;
     QVBoxLayout* blacklistLayout_ = nullptr;
-    QLabel* blacklistEmptyLabel_ = nullptr;
 
     // Appearance controls
     QComboBox* themeCombo_ = nullptr;

@@ -157,7 +157,7 @@ void Settings::ApplyPatch(const json& patch) {
 
     if (patch.contains("theme") && patch["theme"].is_string()) {
         std::string t = ToLowerAscii(patch["theme"].get<std::string>());
-        if (OneOf(t, {"aura", "vinyl", "minimal", "pill"})) theme = t;
+        if (OneOf(t, {"aura", "vinyl", "minimal", "pill", "card", "bar", "backdrop", "float"})) theme = t;
     }
 
     if (patch.contains("corner") && patch["corner"].is_string()) {

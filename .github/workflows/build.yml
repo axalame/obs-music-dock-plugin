@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 env:
-  PLUGIN_VERSION: '2.0.1'
+  PLUGIN_VERSION: '2.1.0'
   OBS_VERSION: '33.0.3'
   OBS_DEPS_TAG: '2026-10-23'
   OBS_QT6_TAG: '2026-10-23'

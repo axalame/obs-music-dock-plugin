@@ -11,11 +11,13 @@
 #include <QComboBox>
 #include <QEvent>
 #include <QFrame>
-#include <QGridLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
-#include <QMetaObject>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
@@ -24,13 +26,12 @@
 #include <QSlider>
 #include <QStyle>
 #include <QTimer>
-#include <QVariant>
 #include <QVBoxLayout>
+#include <QVariant>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 
 namespace obs_music_dock {
 
@@ -55,6 +56,25 @@ QString ToQString(const std::string& utf8) {
     return QString::fromUtf8(utf8.c_str(), static_cast<int>(utf8.size()));
 }
 
+QPixmap MakeRoundedCover(const QPixmap& src, int size, int radius) {
+    QPixmap out(size, size);
+    out.fill(Qt::transparent);
+
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    QPainterPath path;
+    path.addRoundedRect(0, 0, size, size, radius, radius);
+    painter.setClipPath(path);
+
+    QPixmap scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    int x = (size - scaled.width()) / 2;
+    int y = (size - scaled.height()) / 2;
+    painter.drawPixmap(x, y, scaled);
+    return out;
+}
+
 QFrame* CreateCard(QWidget* parent) {
     auto* frame = new QFrame(parent);
     frame->setObjectName("card");
@@ -71,7 +91,29 @@ QSlider* CreateSlider(int min, int max, int value, QWidget* parent) {
     auto* slider = new QSlider(Qt::Horizontal, parent);
     slider->setRange(min, max);
     slider->setValue(value);
+    slider->setFixedWidth(126);
     return slider;
+}
+
+QWidget* CreateControlRow(const QString& labelText, QWidget* control, QWidget* extra, QWidget* parent) {
+    auto* rowWidget = new QWidget(parent);
+    auto* row = new QHBoxLayout(rowWidget);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+
+    auto* lbl = new QLabel(labelText, rowWidget);
+    lbl->setObjectName("rowLabel");
+    row->addWidget(lbl, 1);
+    row->addWidget(control);
+    if (extra) row->addWidget(extra);
+    return rowWidget;
+}
+
+QPushButton* CreateColorSwatchBtn(QWidget* parent) {
+    auto* btn = new QPushButton(parent);
+    btn->setFixedSize(46, 26);
+    btn->setCursor(Qt::PointingHandCursor);
+    return btn;
 }
 
 QString BuildAppsSignature(const std::vector<AppInfo>& apps, const Settings& settings) {
@@ -89,6 +131,48 @@ QString BuildAppsSignature(const std::vector<AppInfo>& apps, const Settings& set
 
 } // namespace
 
+// ─── Ambient blurred album-art background widget ────────────────────────────
+
+AmbientBackdropWidget::AmbientBackdropWidget(QWidget* parent) : QWidget(parent) {
+    setAttribute(Qt::WA_StyledBackground, false);
+}
+
+void AmbientBackdropWidget::SetBackdropImage(const QImage& source) {
+    if (source.isNull()) {
+        blurred_ = QImage();
+    } else {
+        // Fast multi-step soft blur: downscale to 12x12 -> smooth upscale happens in paintEvent
+        QImage tiny = source.scaled(18, 18, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        blurred_ = tiny.scaled(96, 96, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    update();
+}
+
+void AmbientBackdropWidget::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.fillRect(rect(), QColor(13, 16, 22));
+
+    if (!blurred_.isNull()) {
+        p.save();
+        p.setOpacity(0.42);
+        // Overscan so edges stay softly saturated like CSS inset: -20%; filter: blur(55px)
+        QRect target = rect().adjusted(-rect().width() / 5, -rect().height() / 5,
+                                       rect().width() / 5, rect().height() / 5);
+        p.drawImage(target, blurred_);
+        p.restore();
+
+        // Darken smoothly to preserve contrast across all controls
+        QLinearGradient shade(0, 0, 0, height());
+        shade.setColorAt(0.0, QColor(11, 14, 20, 175));
+        shade.setColorAt(0.5, QColor(11, 14, 20, 155));
+        shade.setColorAt(1.0, QColor(10, 12, 18, 195));
+        p.fillRect(rect(), shade);
+    }
+}
+
+// ─── DockWidget ─────────────────────────────────────────────────────────────
+
 DockWidget::DockWidget(
     SettingsStore& settingsStore,
     MediaController& mediaController,
@@ -102,7 +186,7 @@ DockWidget::DockWidget(
     overlayUrl_ = "http://127.0.0.1:" + std::to_string(httpServer_.Port()) + "/overlay.html";
 
     BuildUi();
-    ApplyThemeStyle();
+    ApplyThemeStyle("#4bb8c9");
     RefreshFromSettings();
     RefreshMediaPreview();
     UpdateServerStatus();
@@ -115,8 +199,7 @@ DockWidget::DockWidget(
 
 bool DockWidget::event(QEvent* e) {
     if (e && static_cast<int>(e->type()) == static_cast<int>(QEvent::User) + static_cast<int>(QEvent::Close)) {
-        // Do NOT call hide() on the child widget itself: OBSDock manages dock visibility
-        // and won't call show() on the inner widget when reopened from the Docks menu.
+        // Keep visibility strictly managed by parent OBSDock so reopening from the Docks menu works.
         if (progressTimer_) progressTimer_->stop();
         e->accept();
         return true;
@@ -133,70 +216,89 @@ void DockWidget::showEvent(QShowEvent* e) {
     UpdateServerStatus();
 }
 
-void DockWidget::ApplyThemeStyle() {
-    setStyleSheet(R"(
+void DockWidget::ApplyThemeStyle(const std::string& accentHex) {
+    std::string safeAccent = SettingsStore::NormalizeHexColor(accentHex, "#4bb8c9");
+    if (safeAccent == lastAccentApplied_) return;
+    lastAccentApplied_ = safeAccent;
+
+    QString qss = QString(R"(
         QWidget#dockRoot {
             background: transparent;
-            color: #eef1f6;
+            color: #f0f3f8;
+            font-family: "Segoe UI", sans-serif;
             font-size: 12px;
         }
         QFrame#card {
-            background: rgba(255, 255, 255, 0.045);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 10px;
+            background: rgba(24, 28, 36, 188);
+            border: 1px solid rgba(255, 255, 255, 23);
+            border-radius: 16px;
+        }
+        QLabel#brandLabel {
+            font-size: 16px;
+            font-weight: 800;
+            letter-spacing: 0.9px;
+            color: #ffffff;
         }
         QLabel#sectionTitle {
-            color: rgba(238, 241, 246, 0.58);
+            color: rgba(255, 255, 255, 138);
             font-size: 10px;
             font-weight: 700;
             letter-spacing: 0.8px;
             padding-left: 2px;
-            margin-top: 4px;
+            margin-top: 6px;
+        }
+        QLabel#rowLabel {
+            color: rgba(235, 240, 248, 224);
+            font-size: 12px;
         }
         QLabel#trackTitle {
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 700;
             color: #ffffff;
         }
         QLabel#trackArtist {
-            font-size: 11px;
-            color: rgba(255, 255, 255, 0.7);
+            font-size: 12px;
+            color: rgba(255, 255, 255, 178);
         }
         QLabel#badgePlaying {
             font-size: 9px;
             font-weight: 700;
             color: #3fb950;
-            border: 1px solid rgba(63, 185, 80, 0.6);
-            border-radius: 8px;
-            padding: 1px 6px;
+            border: 1px solid #3fb950;
+            border-radius: 9px;
+            padding: 1px 7px;
         }
         QLabel#badgePaused {
             font-size: 9px;
             font-weight: 700;
             color: #f78166;
-            border: 1px solid rgba(247, 129, 102, 0.55);
-            border-radius: 8px;
-            padding: 1px 6px;
+            border: 1px solid #f78166;
+            border-radius: 9px;
+            padding: 1px 7px;
+        }
+        QLabel#timeText {
+            color: rgba(255, 255, 255, 145);
+            font-size: 10px;
         }
         QLabel#artBox {
-            background: #14171d;
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 10px;
-            font-size: 22px;
+            background: #141820;
+            border-radius: 14px;
+            font-size: 26px;
+            color: rgba(255, 255, 255, 95);
         }
         QLabel#valueLabel {
-            color: rgba(255, 255, 255, 0.75);
+            color: rgba(255, 255, 255, 178);
             font-size: 11px;
             min-width: 38px;
         }
         QLabel#serverOk {
             color: #3fb950;
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 600;
         }
         QLabel#serverErr {
             color: #f85149;
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 600;
         }
         QLabel#feedbackLabel {
@@ -204,133 +306,218 @@ void DockWidget::ApplyThemeStyle() {
             font-size: 10px;
         }
         QPushButton {
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 7px;
-            padding: 6px 10px;
-            color: #f0f3f8;
+            background: rgba(255, 255, 255, 20);
+            border: 1px solid rgba(255, 255, 255, 38);
+            border-radius: 10px;
+            padding: 8px 12px;
+            color: #ffffff;
             font-weight: 600;
         }
         QPushButton:hover {
-            background: rgba(255, 255, 255, 0.15);
+            background: rgba(255, 255, 255, 36);
         }
         QPushButton:pressed {
-            background: rgba(255, 255, 255, 0.22);
+            background: rgba(255, 255, 255, 48);
         }
         QPushButton#primaryBtn {
-            background: #2f81f7;
-            border: 1px solid #58a6ff;
+            background: rgba(255, 255, 255, 22);
+            border: 1px solid rgba(255, 255, 255, 42);
+            border-radius: 10px;
+            padding: 9px 12px;
             color: #ffffff;
-            padding: 8px 12px;
+            font-weight: 700;
         }
         QPushButton#primaryBtn:hover {
-            background: #388bfd;
+            background: rgba(255, 255, 255, 38);
         }
         QPushButton#ctrlBtn {
-            min-width: 30px;
-            max-width: 30px;
-            min-height: 30px;
-            max-height: 30px;
-            padding: 0;
-            border-radius: 15px;
-            font-size: 12px;
-        }
-        QPushButton#playBtn {
             min-width: 36px;
             max-width: 36px;
             min-height: 36px;
             max-height: 36px;
             padding: 0;
             border-radius: 18px;
-            background: #ffffff;
-            color: #111318;
+            background: rgba(255, 255, 255, 22);
+            border: 1px solid rgba(255, 255, 255, 32);
+            color: #ffffff;
             font-size: 13px;
         }
+        QPushButton#ctrlBtn:hover {
+            background: rgba(255, 255, 255, 42);
+        }
+        QPushButton#playBtn {
+            min-width: 44px;
+            max-width: 44px;
+            min-height: 44px;
+            max-height: 44px;
+            padding: 0;
+            border-radius: 22px;
+            background: #ffffff;
+            border: none;
+            color: #111318;
+            font-size: 15px;
+        }
         QPushButton#playBtn:hover {
-            background: #e4e8ef;
+            background: #e6eaf2;
         }
         QComboBox {
-            background: rgba(0, 0, 0, 0.28);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 6px;
-            padding: 4px 8px;
+            background: rgba(10, 12, 18, 175);
+            border: 1px solid rgba(255, 255, 255, 38);
+            border-radius: 8px;
+            padding: 5px 10px;
             color: #ffffff;
+            font-size: 12px;
+        }
+        QComboBox:hover {
+            border-color: rgba(255, 255, 255, 72);
+        }
+        QComboBox::drop-down {
+            border: none;
+            width: 22px;
+        }
+        QComboBox QAbstractItemView {
+            background: #141821;
+            border: 1px solid rgba(255, 255, 255, 38);
+            color: #ffffff;
+            selection-background-color: %1;
+            selection-color: #0d1016;
+            outline: none;
+        }
+        QSlider::groove:horizontal {
+            height: 4px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 42);
+        }
+        QSlider::sub-page:horizontal {
+            height: 4px;
+            border-radius: 2px;
+            background: %1;
+        }
+        QSlider::add-page:horizontal {
+            height: 4px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 42);
+        }
+        QSlider::handle:horizontal {
+            width: 14px;
+            height: 14px;
+            margin: -5px 0;
+            border-radius: 7px;
+            background: %1;
+            border: none;
+        }
+        QCheckBox {
+            color: rgba(235, 240, 248, 224);
+            spacing: 8px;
+            font-size: 12px;
+        }
+        QCheckBox::indicator {
+            width: 15px;
+            height: 15px;
+            border-radius: 4px;
+            border: 1px solid rgba(255, 255, 255, 70);
+            background: #ffffff;
+        }
+        QCheckBox::indicator:checked {
+            background: #2f81f7;
+            border-color: #58a6ff;
         }
         QProgressBar {
-            background: rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 36);
             border: none;
             border-radius: 2px;
             max-height: 4px;
             min-height: 4px;
         }
         QProgressBar::chunk {
-            background: #ff4757;
+            background: %1;
             border-radius: 2px;
         }
         QScrollArea {
             border: none;
             background: transparent;
         }
-    )");
+        QScrollBar:vertical {
+            width: 6px;
+            background: transparent;
+            margin: 4px 2px;
+        }
+        QScrollBar::handle:vertical {
+            background: rgba(255, 255, 255, 50);
+            border-radius: 3px;
+            min-height: 28px;
+        }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+            height: 0;
+        }
+    )").arg(ToQString(safeAccent));
+
+    setStyleSheet(qss);
 }
 
 void DockWidget::BuildUi() {
     auto* outerLayout = new QVBoxLayout(this);
     outerLayout->setContentsMargins(0, 0, 0, 0);
 
-    auto* scroll = new QScrollArea(this);
+    backdrop_ = new AmbientBackdropWidget(this);
+    auto* backdropLayout = new QVBoxLayout(backdrop_);
+    backdropLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto* scroll = new QScrollArea(backdrop_);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->viewport()->setStyleSheet("background: transparent;");
 
     auto* root = new QWidget(scroll);
     root->setObjectName("dockRoot");
     auto* layout = new QVBoxLayout(root);
-    layout->setContentsMargins(10, 10, 10, 12);
-    layout->setSpacing(8);
+    layout->setContentsMargins(14, 14, 14, 16);
+    layout->setSpacing(10);
 
     // Header
     auto* headerRow = new QHBoxLayout();
     auto* brandLabel = new QLabel("MUSIC DOCK", root);
-    brandLabel->setStyleSheet("font-size: 13px; font-weight: 800; letter-spacing: 0.9px;");
+    brandLabel->setObjectName("brandLabel");
     serverStatusLabel_ = new QLabel(root);
     headerRow->addWidget(brandLabel);
     headerRow->addStretch();
     headerRow->addWidget(serverStatusLabel_);
     layout->addLayout(headerRow);
 
-    // Preview card
+    // ─── Player Preview Card ───
     auto* previewCard = CreateCard(root);
     auto* previewOuter = new QVBoxLayout(previewCard);
-    previewOuter->setContentsMargins(10, 10, 10, 10);
-    previewOuter->setSpacing(8);
+    previewOuter->setContentsMargins(14, 14, 14, 14);
+    previewOuter->setSpacing(10);
 
     auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(10);
+    topRow->setSpacing(12);
 
-    artLabel_ = new QLabel("♪", previewCard);
+    artLabel_ = new QLabel("♫", previewCard);
     artLabel_->setObjectName("artBox");
-    artLabel_->setFixedSize(60, 60);
+    artLabel_->setFixedSize(68, 68);
     artLabel_->setAlignment(Qt::AlignCenter);
 
     auto* infoCol = new QVBoxLayout();
-    infoCol->setSpacing(2);
+    infoCol->setSpacing(3);
     titleLabel_ = new QLabel("Нет активного трека", previewCard);
     titleLabel_->setObjectName("trackTitle");
     artistLabel_ = new QLabel("—", previewCard);
     artistLabel_->setObjectName("trackArtist");
 
     auto* badgeRow = new QHBoxLayout();
+    badgeRow->setSpacing(6);
     statusBadge_ = new QLabel("PAUSED", previewCard);
     statusBadge_->setObjectName("badgePaused");
     timeLabel_ = new QLabel("", previewCard);
-    timeLabel_->setStyleSheet("color: rgba(255,255,255,0.55); font-size: 10px;");
+    timeLabel_->setObjectName("timeText");
     badgeRow->addWidget(statusBadge_);
-    badgeRow->addSpacing(6);
     badgeRow->addWidget(timeLabel_);
     badgeRow->addStretch();
 
     infoCol->addWidget(titleLabel_);
     infoCol->addWidget(artistLabel_);
+    infoCol->addSpacing(2);
     infoCol->addLayout(badgeRow);
 
     topRow->addWidget(artLabel_);
@@ -344,7 +531,7 @@ void DockWidget::BuildUi() {
     previewOuter->addWidget(progressBar_);
 
     auto* ctrlRow = new QHBoxLayout();
-    ctrlRow->setSpacing(8);
+    ctrlRow->setSpacing(14);
     ctrlRow->addStretch();
     auto* prevBtn = new QPushButton("⏮", previewCard);
     prevBtn->setObjectName("ctrlBtn");
@@ -364,36 +551,12 @@ void DockWidget::BuildUi() {
 
     layout->addWidget(previewCard);
 
-    // Quick OBS actions
-    auto* addOverlayBtn = new QPushButton("+ Добавить оверлей в сцену", root);
-    addOverlayBtn->setObjectName("primaryBtn");
-    connect(addOverlayBtn, &QPushButton::clicked, this, &DockWidget::AddOrUpdateOverlaySource);
-    layout->addWidget(addOverlayBtn);
-
-    auto* quickRow = new QHBoxLayout();
-    quickRow->setSpacing(6);
-    auto* testBtn = new QPushButton("Показать (тест)", root);
-    auto* copyBtn = new QPushButton("Копировать URL", root);
-    connect(testBtn, &QPushButton::clicked, this, [this]() {
-        httpServer_.BroadcastTest();
-        if (actionFeedbackLabel_) actionFeedbackLabel_->setText("Отправлен тестовый показ оверлея");
-    });
-    connect(copyBtn, &QPushButton::clicked, this, &DockWidget::CopyOverlayUrl);
-    quickRow->addWidget(testBtn);
-    quickRow->addWidget(copyBtn);
-    layout->addLayout(quickRow);
-
-    actionFeedbackLabel_ = new QLabel("", root);
-    actionFeedbackLabel_->setObjectName("feedbackLabel");
-    actionFeedbackLabel_->setAlignment(Qt::AlignCenter);
-    layout->addWidget(actionFeedbackLabel_);
-
-    // Source & Blacklist
-    layout->addWidget(CreateSectionTitle("ИСТОЧНИК И ФИЛЬТР", root));
+    // ─── Source & Blacklist Card ───
+    layout->addWidget(CreateSectionTitle("ИСТОЧНИК И ЧЁРНЫЙ СПИСОК", root));
     auto* sourceCard = CreateCard(root);
     auto* sourceLayout = new QVBoxLayout(sourceCard);
-    sourceLayout->setContentsMargins(10, 10, 10, 10);
-    sourceLayout->setSpacing(6);
+    sourceLayout->setContentsMargins(14, 14, 14, 14);
+    sourceLayout->setSpacing(10);
 
     sourceCombo_ = new QComboBox(sourceCard);
     sourceCombo_->addItem("Авто (приоритет активному)", "auto");
@@ -404,56 +567,44 @@ void DockWidget::BuildUi() {
     });
     sourceLayout->addWidget(sourceCombo_);
 
-    auto* blTitle = new QLabel("Скрыть из Auto (чёрный список):", sourceCard);
-    blTitle->setStyleSheet("color: rgba(255,255,255,0.62); font-size: 10px;");
-    sourceLayout->addWidget(blTitle);
-
     blacklistLayout_ = new QVBoxLayout();
-    blacklistLayout_->setSpacing(4);
-    blacklistEmptyLabel_ = new QLabel("Активные плееры не обнаружены", sourceCard);
-    blacklistEmptyLabel_->setStyleSheet("color: rgba(255,255,255,0.42); font-size: 10px;");
-    blacklistLayout_->addWidget(blacklistEmptyLabel_);
+    blacklistLayout_->setSpacing(6);
     sourceLayout->addLayout(blacklistLayout_);
 
     layout->addWidget(sourceCard);
 
-    // Appearance
-    layout->addWidget(CreateSectionTitle("ВНЕШНИЙ ВИД", root));
+    // ─── Appearance Card ───
+    layout->addWidget(CreateSectionTitle("ОФОРМЛЕНИЕ", root));
     auto* styleCard = CreateCard(root);
-    auto* styleGrid = new QGridLayout(styleCard);
-    styleGrid->setContentsMargins(10, 10, 10, 10);
-    styleGrid->setVerticalSpacing(8);
-    styleGrid->setHorizontalSpacing(8);
+    auto* styleLayout = new QVBoxLayout(styleCard);
+    styleLayout->setContentsMargins(14, 14, 14, 14);
+    styleLayout->setSpacing(10);
 
-    int row = 0;
-    auto addComboRow = [&](const QString& label, QComboBox*& combo) {
-        styleGrid->addWidget(new QLabel(label, styleCard), row, 0);
-        combo = new QComboBox(styleCard);
-        styleGrid->addWidget(combo, row, 1, 1, 2);
-        row++;
-    };
-    auto addSliderRow = [&](const QString& label, int min, int max, int val, QSlider*& slider, QLabel*& valLbl) {
-        styleGrid->addWidget(new QLabel(label, styleCard), row, 0);
-        slider = CreateSlider(min, max, val, styleCard);
-        valLbl = new QLabel(styleCard);
-        valLbl->setObjectName("valueLabel");
-        valLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        styleGrid->addWidget(slider, row, 1);
-        styleGrid->addWidget(valLbl, row, 2);
-        row++;
-    };
-
-    addComboRow("Тема", themeCombo_);
+    themeCombo_ = new QComboBox(styleCard);
     themeCombo_->addItem("Стекло (Aura)", "aura");
     themeCombo_->addItem("Винил", "vinyl");
     themeCombo_->addItem("Минимализм", "minimal");
     themeCombo_->addItem("Капсула (Pill)", "pill");
+    themeCombo_->addItem("Карточка (Glass Card)", "card");
+    themeCombo_->addItem("Тонкая полоса (Frost Bar)", "bar");
+    themeCombo_->addItem("Размытая обложка (Backdrop)", "backdrop");
+    themeCombo_->addItem("Выступающая обложка (Float)", "float");
+    styleLayout->addWidget(CreateControlRow("Тема", themeCombo_, nullptr, styleCard));
 
-    addComboRow("Угол экрана", cornerCombo_);
+    cornerCombo_ = new QComboBox(styleCard);
     cornerCombo_->addItem("Слева снизу", "bl");
     cornerCombo_->addItem("Справа снизу", "br");
     cornerCombo_->addItem("Слева сверху", "tl");
     cornerCombo_->addItem("Справа сверху", "tr");
+    styleLayout->addWidget(CreateControlRow("Угол экрана", cornerCombo_, nullptr, styleCard));
+
+    auto addSliderRow = [&](const QString& label, int min, int max, int val, QSlider*& slider, QLabel*& valLbl) {
+        slider = CreateSlider(min, max, val, styleCard);
+        valLbl = new QLabel(styleCard);
+        valLbl->setObjectName("valueLabel");
+        valLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        styleLayout->addWidget(CreateControlRow(label, slider, valLbl, styleCard));
+    };
 
     addSliderRow("Отступ X", 0, 300, 24, marginXSlider_, marginXVal_);
     addSliderRow("Отступ Y", 0, 300, 24, marginYSlider_, marginYVal_);
@@ -463,65 +614,77 @@ void DockWidget::BuildUi() {
     addSliderRow("Прозрачность", 0, 100, 80, opacitySlider_, opacityVal_);
     addSliderRow("Яркость", 20, 150, 100, brightnessSlider_, brightnessVal_);
 
-    // Colors
-    styleGrid->addWidget(new QLabel("Цвет фона", styleCard), row, 0);
-    bgColorBtn_ = new QPushButton("#161b22", styleCard);
-    styleGrid->addWidget(bgColorBtn_, row, 1, 1, 2);
-    row++;
+    bgColorBtn_ = CreateColorSwatchBtn(styleCard);
+    accentColorBtn_ = CreateColorSwatchBtn(styleCard);
+    styleLayout->addWidget(CreateControlRow("Цвет фона", bgColorBtn_, nullptr, styleCard));
+    styleLayout->addWidget(CreateControlRow("Акцент вручную", accentColorBtn_, nullptr, styleCard));
 
-    styleGrid->addWidget(new QLabel("Акцент вручную", styleCard), row, 0);
-    accentColorBtn_ = new QPushButton("#ff4757", styleCard);
-    styleGrid->addWidget(accentColorBtn_, row, 1, 1, 2);
-    row++;
+    auto addRightCheck = [&](QVBoxLayout* parentLayout, const QString& label, QCheckBox*& cb, QWidget* card) {
+        cb = new QCheckBox(card);
+        cb->setFixedSize(17, 17);
+        parentLayout->addWidget(CreateControlRow(label, cb, nullptr, card));
+    };
 
-    autoAccentCheck_ = new QCheckBox("Авто-акцент из обложки", styleCard);
-    ambilightCheck_ = new QCheckBox("Свечение Ambilight", styleCard);
-    equalizerCheck_ = new QCheckBox("Анимированный эквалайзер", styleCard);
-    progressCheck_ = new QCheckBox("Прогресс-бар и таймер", styleCard);
-
-    styleGrid->addWidget(autoAccentCheck_, row++, 0, 1, 3);
-    styleGrid->addWidget(ambilightCheck_, row++, 0, 1, 3);
-    styleGrid->addWidget(equalizerCheck_, row++, 0, 1, 3);
-    styleGrid->addWidget(progressCheck_, row++, 0, 1, 3);
+    addRightCheck(styleLayout, "Авто-акцент из обложки", autoAccentCheck_, styleCard);
+    addRightCheck(styleLayout, "Свечение Ambilight", ambilightCheck_, styleCard);
+    addRightCheck(styleLayout, "Анимированный эквалайзер", equalizerCheck_, styleCard);
+    addRightCheck(styleLayout, "Прогресс-бар и таймер", progressCheck_, styleCard);
 
     layout->addWidget(styleCard);
 
-    // Visibility & animation
+    // ─── Visibility & Animation Card ───
     layout->addWidget(CreateSectionTitle("ПОКАЗ И АНИМАЦИЯ", root));
     auto* visCard = CreateCard(root);
-    auto* visGrid = new QGridLayout(visCard);
-    visGrid->setContentsMargins(10, 10, 10, 10);
-    visGrid->setVerticalSpacing(8);
-    visGrid->setHorizontalSpacing(8);
+    auto* visLayout = new QVBoxLayout(visCard);
+    visLayout->setContentsMargins(14, 14, 14, 14);
+    visLayout->setSpacing(10);
 
-    autoShowCheck_ = new QCheckBox("Авто-скрытие после смены трека", visCard);
-    trackAnimCheck_ = new QCheckBox("Плавная анимация смены трека", visCard);
-    visGrid->addWidget(autoShowCheck_, 0, 0, 1, 2);
+    addRightCheck(visLayout, "Авто-скрытие", autoShowCheck_, visCard);
 
-    visGrid->addWidget(new QLabel("Время показа", visCard), 1, 0);
     durationCombo_ = new QComboBox(visCard);
     durationCombo_->addItem("3 секунды", 3);
     durationCombo_->addItem("5 секунд", 5);
     durationCombo_->addItem("10 секунд", 10);
     durationCombo_->addItem("Всегда", 0);
-    visGrid->addWidget(durationCombo_, 1, 1);
+    visLayout->addWidget(CreateControlRow("Время показа", durationCombo_, nullptr, visCard));
 
-    visGrid->addWidget(new QLabel("Анимация", visCard), 2, 0);
     animDirCombo_ = new QComboBox(visCard);
     animDirCombo_->addItem("Авто (от края)", "auto");
     animDirCombo_->addItem("Слева", "left");
     animDirCombo_->addItem("Справа", "right");
     animDirCombo_->addItem("Снизу", "bottom");
     animDirCombo_->addItem("Сверху", "top");
-    visGrid->addWidget(animDirCombo_, 2, 1);
+    visLayout->addWidget(CreateControlRow("Направление", animDirCombo_, nullptr, visCard));
 
-    visGrid->addWidget(trackAnimCheck_, 3, 0, 1, 2);
+    addRightCheck(visLayout, "Анимация смены трека", trackAnimCheck_, visCard);
+
+    auto* addOverlayBtn = new QPushButton("+ Добавить оверлей в сцену", visCard);
+    addOverlayBtn->setObjectName("primaryBtn");
+    auto* testBtn = new QPushButton("Показать оверлей (тест)", visCard);
+    auto* copyBtn = new QPushButton("Скопировать ссылку Overlay", visCard);
+    visLayout->addSpacing(2);
+    visLayout->addWidget(addOverlayBtn);
+    visLayout->addWidget(testBtn);
+    visLayout->addWidget(copyBtn);
+
+    actionFeedbackLabel_ = new QLabel("", visCard);
+    actionFeedbackLabel_->setObjectName("feedbackLabel");
+    actionFeedbackLabel_->setAlignment(Qt::AlignCenter);
+    visLayout->addWidget(actionFeedbackLabel_);
+
+    connect(addOverlayBtn, &QPushButton::clicked, this, &DockWidget::AddOrUpdateOverlaySource);
+    connect(testBtn, &QPushButton::clicked, this, [this]() {
+        httpServer_.BroadcastTest();
+        actionFeedbackLabel_->setText("Тестовый показ отправлен");
+    });
+    connect(copyBtn, &QPushButton::clicked, this, &DockWidget::CopyOverlayUrl);
 
     layout->addWidget(visCard);
     layout->addStretch();
 
     scroll->setWidget(root);
-    outerLayout->addWidget(scroll);
+    backdropLayout->addWidget(scroll);
+    outerLayout->addWidget(backdrop_);
 
     // Wire style controls
     connect(themeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
@@ -529,25 +692,21 @@ void DockWidget::BuildUi() {
         std::string theme = themeCombo_->itemData(idx).toString().toStdString();
         json patch = {{"theme", theme}};
         if (theme == "aura") {
-            patch["bgColor"] = "#161b22";
-            patch["opacity"] = 80;
-            patch["borderRadius"] = 20;
-            patch["width"] = 400;
+            patch["bgColor"] = "#161b22"; patch["opacity"] = 80; patch["borderRadius"] = 20; patch["width"] = 400;
         } else if (theme == "vinyl") {
-            patch["bgColor"] = "#141416";
-            patch["opacity"] = 78;
-            patch["borderRadius"] = 50;
-            patch["width"] = 420;
+            patch["bgColor"] = "#141416"; patch["opacity"] = 78; patch["borderRadius"] = 50; patch["width"] = 420;
         } else if (theme == "minimal") {
-            patch["bgColor"] = "#101216";
-            patch["opacity"] = 60;
-            patch["borderRadius"] = 6;
-            patch["width"] = 380;
+            patch["bgColor"] = "#101216"; patch["opacity"] = 60; patch["borderRadius"] = 6; patch["width"] = 380;
         } else if (theme == "pill") {
-            patch["bgColor"] = "#0d0f14";
-            patch["opacity"] = 88;
-            patch["borderRadius"] = 40;
-            patch["width"] = 340;
+            patch["bgColor"] = "#0d0f14"; patch["opacity"] = 88; patch["borderRadius"] = 40; patch["width"] = 340;
+        } else if (theme == "card") {
+            patch["bgColor"] = "#161b22"; patch["opacity"] = 74; patch["borderRadius"] = 22; patch["width"] = 220;
+        } else if (theme == "bar") {
+            patch["bgColor"] = "#161b22"; patch["opacity"] = 74; patch["borderRadius"] = 16; patch["width"] = 460;
+        } else if (theme == "backdrop") {
+            patch["bgColor"] = "#101218"; patch["opacity"] = 72; patch["borderRadius"] = 22; patch["width"] = 420;
+        } else if (theme == "float") {
+            patch["bgColor"] = "#161b22"; patch["opacity"] = 76; patch["borderRadius"] = 20; patch["width"] = 400;
         }
         PushSettingsPatch(patch);
     });
@@ -630,12 +789,25 @@ void DockWidget::BuildUi() {
     });
 }
 
-void DockWidget::UpdateColorButtonStyle(QPushButton* btn, const std::string& hexColor) {
-    QColor c(ToQString(hexColor));
-    QString fg = (c.lightness() > 140) ? "#111318" : "#ffffff";
-    btn->setText(ToQString(hexColor));
-    btn->setStyleSheet(QString("background: %1; color: %2; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; padding: 4px 8px; font-weight: 600;")
-                           .arg(ToQString(hexColor), fg));
+void DockWidget::UpdateColorSwatchButton(QPushButton* btn, const std::string& hexColor) {
+    QPixmap px(34, 16);
+    px.fill(Qt::transparent);
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setBrush(QColor(ToQString(hexColor)));
+    p.setPen(QPen(QColor(255, 255, 255, 85), 1));
+    p.drawRoundedRect(QRectF(1, 3, 32, 10), 2, 2);
+    p.end();
+
+    btn->setText("");
+    btn->setIcon(QIcon(px));
+    btn->setIconSize(QSize(34, 16));
+    btn->setToolTip(ToQString(hexColor));
+    btn->setStyleSheet(
+        "QPushButton { background: rgba(10, 12, 18, 185); border: 1px solid rgba(255,255,255,44); "
+        "border-radius: 7px; padding: 0; }"
+        "QPushButton:hover { border-color: rgba(255,255,255,95); }"
+    );
 }
 
 void DockWidget::PushSettingsPatch(const json& patch) {
@@ -676,8 +848,8 @@ void DockWidget::RefreshFromSettings() {
     brightnessSlider_->setValue(s.brightness);
     brightnessVal_->setText(QString("%1%").arg(s.brightness));
 
-    UpdateColorButtonStyle(bgColorBtn_, s.bgColor);
-    UpdateColorButtonStyle(accentColorBtn_, s.accentColor);
+    UpdateColorSwatchButton(bgColorBtn_, s.bgColor);
+    UpdateColorSwatchButton(accentColorBtn_, s.accentColor);
     accentColorBtn_->setEnabled(!s.autoAccent);
 
     autoAccentCheck_->setChecked(s.autoAccent);
@@ -689,6 +861,9 @@ void DockWidget::RefreshFromSettings() {
 
     updatingUi_ = false;
 
+    std::string effAccent = s.autoAccent ? lastState_.accentColor : s.accentColor;
+    ApplyThemeStyle(effAccent);
+
     RebuildBlacklistUi(lastState_.availableApps, s);
 }
 
@@ -699,7 +874,6 @@ void DockWidget::RebuildBlacklistUi(const std::vector<AppInfo>& apps, const Sett
 
     updatingUi_ = true;
 
-    // Update source dropdown
     sourceCombo_->clear();
     sourceCombo_->addItem("Авто (приоритет активному)", "auto");
     for (const auto& a : apps) {
@@ -711,7 +885,6 @@ void DockWidget::RebuildBlacklistUi(const std::vector<AppInfo>& apps, const Sett
     int curIdx = sourceCombo_->findData(ToQString(settings.source));
     sourceCombo_->setCurrentIndex(curIdx >= 0 ? curIdx : 0);
 
-    // Clear old blacklist checkboxes
     while (QLayoutItem* item = blacklistLayout_->takeAt(0)) {
         if (QWidget* w = item->widget()) {
             w->deleteLater();
@@ -719,7 +892,6 @@ void DockWidget::RebuildBlacklistUi(const std::vector<AppInfo>& apps, const Sett
         delete item;
     }
 
-    // Merge active apps with any previously blacklisted entries so user can always uncheck them
     std::vector<std::pair<std::string, std::string>> entries;
     for (const auto& a : apps) {
         entries.emplace_back(a.id, a.name + (a.playing ? " ●" : ""));
@@ -732,11 +904,10 @@ void DockWidget::RebuildBlacklistUi(const std::vector<AppInfo>& apps, const Sett
     }
 
     if (entries.empty()) {
-        blacklistEmptyLabel_ = new QLabel("Активные плееры не обнаружены", this);
-        blacklistEmptyLabel_->setStyleSheet("color: rgba(255,255,255,0.42); font-size: 10px;");
-        blacklistLayout_->addWidget(blacklistEmptyLabel_);
+        auto* emptyLbl = new QLabel("Активные плееры не обнаружены", this);
+        emptyLbl->setStyleSheet("color: rgba(255,255,255,110); font-size: 11px;");
+        blacklistLayout_->addWidget(emptyLbl);
     } else {
-        blacklistEmptyLabel_ = nullptr;
         for (const auto& [id, name] : entries) {
             auto* cb = new QCheckBox(ToQString(name), this);
             cb->setToolTip(ToQString(id));
@@ -781,25 +952,27 @@ void DockWidget::RefreshMediaPreview() {
     playPauseBtn_->setText(isPlaying ? "⏸" : "▶");
 
     std::string effectiveAccent = settings.autoAccent ? lastState_.accentColor : settings.accentColor;
-    progressBar_->setStyleSheet(QString("QProgressBar { background: rgba(255,255,255,0.12); border: none; border-radius: 2px; max-height: 4px; min-height: 4px; }"
-                                        "QProgressBar::chunk { background: %1; border-radius: 2px; }")
-                                    .arg(ToQString(effectiveAccent)));
+    ApplyThemeStyle(effectiveAccent);
 
     if (lastState_.artVersion != lastArtVersion_) {
         lastArtVersion_ = lastState_.artVersion;
         if (lastState_.hasArt) {
             ArtData art = mediaController_.GetArt();
-            QPixmap pix;
-            if (!art.bytes.empty() && pix.loadFromData(art.bytes.data(), static_cast<uint>(art.bytes.size()))) {
-                artLabel_->setPixmap(pix.scaled(artLabel_->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+            QImage img;
+            if (!art.bytes.empty() && img.loadFromData(art.bytes.data(), static_cast<int>(art.bytes.size()))) {
+                QPixmap rounded = MakeRoundedCover(QPixmap::fromImage(img), 68, 14);
+                artLabel_->setPixmap(rounded);
                 artLabel_->setText("");
+                if (backdrop_) backdrop_->SetBackdropImage(img);
             } else {
                 artLabel_->setPixmap(QPixmap());
-                artLabel_->setText("♪");
+                artLabel_->setText("♫");
+                if (backdrop_) backdrop_->SetBackdropImage(QImage());
             }
         } else {
             artLabel_->setPixmap(QPixmap());
-            artLabel_->setText("♪");
+            artLabel_->setText("♫");
+            if (backdrop_) backdrop_->SetBackdropImage(QImage());
         }
     }
 
@@ -828,7 +1001,7 @@ void DockWidget::UpdateServerStatus() {
     overlayUrl_ = "http://127.0.0.1:" + std::to_string(httpServer_.Port()) + "/overlay.html";
     if (httpServer_.IsRunning()) {
         serverStatusLabel_->setObjectName("serverOk");
-        serverStatusLabel_->setText(QString("● :%1").arg(httpServer_.Port()));
+        serverStatusLabel_->setText("● Онлайн");
     } else {
         serverStatusLabel_->setObjectName("serverErr");
         serverStatusLabel_->setText("● Ошибка порта");
@@ -842,7 +1015,7 @@ void DockWidget::CopyOverlayUrl() {
     overlayUrl_ = "http://127.0.0.1:" + std::to_string(httpServer_.Port()) + "/overlay.html";
     if (QClipboard* cb = QApplication::clipboard()) {
         cb->setText(ToQString(overlayUrl_));
-        actionFeedbackLabel_->setText("Ссылка скопирована: " + ToQString(overlayUrl_));
+        actionFeedbackLabel_->setText("Скопировано: " + ToQString(overlayUrl_));
     }
 }
 
