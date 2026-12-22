@@ -127,19 +127,24 @@ jobs:
           $qtRoot = "$env:RUNNER_TEMP\obs-qt6"
           $cfg = Get-ChildItem -Path $qtRoot -Filter "Qt6Config.cmake" -Recurse | Select-Object -First 1
           if (-not $cfg) { throw "Qt6Config.cmake not found under $qtRoot" }
-          $prefix = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $cfg.FullName))
+          $cfgDir = Split-Path -Parent $cfg.FullName
+          $prefix = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $cfgDir))
+          "cfg_dir=$cfgDir" >> $env:GITHUB_OUTPUT
           "prefix=$prefix" >> $env:GITHUB_OUTPUT
+          Write-Host "Qt6_DIR: $cfgDir"
           Write-Host "Qt6 prefix: $prefix"
 
       - name: Configure and build obs-music-dock.dll
         run: |
           $ErrorActionPreference = 'Stop'
           $sdk = "$env:RUNNER_TEMP\obs-sdk"
+          $qtCfgDir = "${{ steps.qt-path.outputs.cfg_dir }}"
           $qtPrefix = "${{ steps.qt-path.outputs.prefix }}"
 
           cmake -S . -B build `
             -G "Visual Studio 18 2026" -A x64,version=10.0.26100.0 -T v143,version=14.44 `
             -DOBS_SDK_DIR="$sdk" `
+            -DQt6_DIR="$qtCfgDir" `
             -DCMAKE_PREFIX_PATH="$qtPrefix"
           if ($LASTEXITCODE -ne 0) { throw "Plugin CMake configure failed" }
 
