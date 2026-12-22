@@ -99,7 +99,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "OBS SDK build failed" }
 
           Write-Host "Collecting headers and import libs into $sdk..."
-          Copy-Item -Recurse -Force "$obsSrc\libobs\*" "$sdk\include\libobs"
+          New-Item -ItemType Directory -Force -Path "$sdk\include\libobs" | Out-Null
+          Copy-Item -Recurse -Force "$obsSrc\libobs\*" "$sdk\include\libobs\"
           Copy-Item -Force "$obsSrc\frontend\api\obs-frontend-api.h" "$sdk\include\obs-frontend-api.h"
           Copy-Item -Force "$obsSrc\frontend\api\obs-frontend-api.h" "$sdk\include\libobs\obs-frontend-api.h"
 
