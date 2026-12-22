@@ -19,6 +19,8 @@
 #include <QPainterPath>
 #include <QPen>
 #include <QPixmap>
+#include <QPointF>
+#include <QPolygonF>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -73,6 +75,43 @@ QPixmap MakeRoundedCover(const QPixmap& src, int size, int radius) {
     int y = (size - scaled.height()) / 2;
     painter.drawPixmap(x, y, scaled);
     return out;
+}
+
+QIcon MakeMediaIcon(const QString& kind, const QColor& color, int size = 20) {
+    QPixmap px(size, size);
+    px.fill(Qt::transparent);
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+
+    const qreal s = size;
+    if (kind == "play") {
+        QPolygonF tri;
+        tri << QPointF(s * 0.30, s * 0.18)
+            << QPointF(s * 0.80, s * 0.50)
+            << QPointF(s * 0.30, s * 0.82);
+        p.drawPolygon(tri);
+    } else if (kind == "pause") {
+        p.drawRoundedRect(QRectF(s * 0.24, s * 0.20, s * 0.19, s * 0.60), 1.5, 1.5);
+        p.drawRoundedRect(QRectF(s * 0.57, s * 0.20, s * 0.19, s * 0.60), 1.5, 1.5);
+    } else if (kind == "prev") {
+        p.drawRoundedRect(QRectF(s * 0.20, s * 0.22, s * 0.11, s * 0.56), 1.0, 1.0);
+        QPolygonF tri;
+        tri << QPointF(s * 0.78, s * 0.22)
+            << QPointF(s * 0.35, s * 0.50)
+            << QPointF(s * 0.78, s * 0.78);
+        p.drawPolygon(tri);
+    } else if (kind == "next") {
+        p.drawRoundedRect(QRectF(s * 0.69, s * 0.22, s * 0.11, s * 0.56), 1.0, 1.0);
+        QPolygonF tri;
+        tri << QPointF(s * 0.22, s * 0.22)
+            << QPointF(s * 0.65, s * 0.50)
+            << QPointF(s * 0.22, s * 0.78);
+        p.drawPolygon(tri);
+    }
+    p.end();
+    return QIcon(px);
 }
 
 QFrame* CreateCard(QWidget* parent) {
@@ -423,14 +462,14 @@ void DockWidget::ApplyThemeStyle(const std::string& accentHex) {
             border-color: #58a6ff;
         }
         QProgressBar {
-            background: rgba(255, 255, 255, 36);
+            background-color: rgba(255, 255, 255, 58);
             border: none;
             border-radius: 2px;
             max-height: 4px;
             min-height: 4px;
         }
         QProgressBar::chunk {
-            background: %1;
+            background-color: %1;
             border-radius: 2px;
         }
         QScrollArea {
@@ -533,12 +572,33 @@ void DockWidget::BuildUi() {
     auto* ctrlRow = new QHBoxLayout();
     ctrlRow->setSpacing(14);
     ctrlRow->addStretch();
-    auto* prevBtn = new QPushButton("⏮", previewCard);
+    auto* prevBtn = new QPushButton(previewCard);
     prevBtn->setObjectName("ctrlBtn");
-    playPauseBtn_ = new QPushButton("▶", previewCard);
+    prevBtn->setFixedSize(36, 36);
+    prevBtn->setIcon(MakeMediaIcon("prev", QColor(255, 255, 255), 16));
+    prevBtn->setIconSize(QSize(16, 16));
+    prevBtn->setStyleSheet(
+        "QPushButton { background-color: rgba(255,255,255,24); border: 1px solid rgba(255,255,255,36); border-radius: 18px; padding: 0; }"
+        "QPushButton:hover { background-color: rgba(255,255,255,44); }"
+    );
+    playPauseBtn_ = new QPushButton(previewCard);
     playPauseBtn_->setObjectName("playBtn");
-    auto* nextBtn = new QPushButton("⏭", previewCard);
+    playPauseBtn_->setFixedSize(44, 44);
+    playPauseBtn_->setIcon(MakeMediaIcon("play", QColor(17, 19, 24), 20));
+    playPauseBtn_->setIconSize(QSize(20, 20));
+    playPauseBtn_->setStyleSheet(
+        "QPushButton { background-color: #ffffff; border: none; border-radius: 22px; padding: 0; }"
+        "QPushButton:hover { background-color: #e6eaf2; }"
+    );
+    auto* nextBtn = new QPushButton(previewCard);
     nextBtn->setObjectName("ctrlBtn");
+    nextBtn->setFixedSize(36, 36);
+    nextBtn->setIcon(MakeMediaIcon("next", QColor(255, 255, 255), 16));
+    nextBtn->setIconSize(QSize(16, 16));
+    nextBtn->setStyleSheet(
+        "QPushButton { background-color: rgba(255,255,255,24); border: 1px solid rgba(255,255,255,36); border-radius: 18px; padding: 0; }"
+        "QPushButton:hover { background-color: rgba(255,255,255,44); }"
+    );
     ctrlRow->addWidget(prevBtn);
     ctrlRow->addWidget(playPauseBtn_);
     ctrlRow->addWidget(nextBtn);
@@ -949,7 +1009,8 @@ void DockWidget::RefreshMediaPreview() {
     statusBadge_->setObjectName(isPlaying ? "badgePlaying" : "badgePaused");
     statusBadge_->style()->unpolish(statusBadge_);
     statusBadge_->style()->polish(statusBadge_);
-    playPauseBtn_->setText(isPlaying ? "⏸" : "▶");
+    playPauseBtn_->setText("");
+    playPauseBtn_->setIcon(MakeMediaIcon(isPlaying ? "pause" : "play", QColor(17, 19, 24), 20));
 
     std::string effectiveAccent = settings.autoAccent ? lastState_.accentColor : settings.accentColor;
     ApplyThemeStyle(effectiveAccent);

@@ -1,4 +1,4 @@
-# OBS Music Dock v2.1.0
+# OBS Music Dock v2.1.1
 
 Нативный плагин для **OBS Studio 33+** (и более старых версий) на Windows:
 - встроенная **Qt6 док-панель** прямо в OBS (`Док-панели → Music Dock`) в тёмном стеклянном стиле с мягким размытием обложки;
@@ -8,7 +8,7 @@
 - **8 тем** (`Aura`, `Винил`, `Минимализм`, `Капсула`, `Glass Card`, `Frost Bar`, `Backdrop`, `Float`), **Ambilight**, **4 угла экрана + отступы**, **авто-акцентный цвет из обложки**, **анимированный эквалайзер** (замирает на паузе), **прогресс-бар с таймером**, плавное `marquee` и анимация смены трека.
 
 ## Установка
-1. Скачайте **`obs-music-dock-2.1.0-setup.exe`** из [Releases](https://github.com/axalame/obs-music-dock-plugin/releases).
+1. Скачайте **`obs-music-dock-2.1.1-setup.exe`** из [Releases](https://github.com/axalame/obs-music-dock-plugin/releases).
 2. Закройте OBS Studio и запустите установщик.
    - Сам определит версию OBS:
      - **OBS 33+** → `C:\ProgramData\obs-studio\plugins\obs-music-dock\` (плоская структура)
