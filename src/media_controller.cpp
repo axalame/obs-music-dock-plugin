@@ -36,6 +36,12 @@ uint64_t Fnv1a64(const std::vector<uint8_t>& data) {
     return hash;
 }
 
+uint64_t JsSafeHash(const std::vector<uint8_t>& data) {
+    // Keep within JS Number.MAX_SAFE_INTEGER (53 bits) so JSON round-trips cleanly.
+    uint64_t hash = Fnv1a64(data) & 0x001FFFFFFFFFFFFFULL;
+    return hash == 0 ? 1ULL : hash;
+}
+
 int64_t TimeSpanToMs(TimeSpan ts) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(ts).count();
 }
@@ -325,7 +331,9 @@ void MediaController::WorkerLoop() {
                     next.album = to_string(props.AlbumTitle());
                     next.trackKey = next.app + "|" + next.artist + "|" + next.title;
 
-                    // Re-read thumbnail only when track changes
+                    // Re-read thumbnail on track change, and retry briefly if SMTC returned an empty
+                    // or stale (previous track's) thumbnail (common with Spotify on track switch).
+                    bool trackSwitched = false;
                     bool needArt = false;
                     uint64_t currentArtVersion = 0;
                     bool currentHasArt = false;
@@ -333,12 +341,14 @@ void MediaController::WorkerLoop() {
                     {
                         std::lock_guard<std::mutex> lock(stateMutex_);
                         if (cachedArtTrackKey_ != next.trackKey) {
+                            trackSwitched = true;
                             needArt = true;
-                        } else {
-                            currentArtVersion = art_.version;
-                            currentHasArt = !art_.bytes.empty();
-                            currentAccent = state_.accentColor;
+                        } else if (artRetryCount_ > 0 && (art_.bytes.empty() || lastArtHash_ == prevTrackArtHash_)) {
+                            needArt = true;
                         }
+                        currentArtVersion = art_.version;
+                        currentHasArt = !art_.bytes.empty();
+                        currentAccent = state_.accentColor;
                     }
 
                     if (needArt && !next.title.empty()) {
@@ -349,28 +359,36 @@ void MediaController::WorkerLoop() {
                         } catch (...) {
                         }
 
-                        uint64_t hash = bytes.empty() ? 0 : Fnv1a64(bytes);
+                        uint64_t hash = bytes.empty() ? 0 : JsSafeHash(bytes);
                         std::string mime = bytes.empty() ? "image/jpeg" : DetectImageMime(bytes);
                         std::string accent = bytes.empty() ? "#ff4757" : ExtractAccentColor(bytes, "#ff4757");
 
                         std::lock_guard<std::mutex> lock(stateMutex_);
-                        cachedArtTrackKey_ = next.trackKey;
+                        if (trackSwitched) {
+                            prevTrackArtHash_ = lastArtHash_;
+                            cachedArtTrackKey_ = next.trackKey;
+                            artRetryCount_ = 8; // ~3.2s window at 400ms polling
+                        } else if (artRetryCount_ > 0) {
+                            artRetryCount_--;
+                        }
+
                         if (bytes.empty()) {
                             art_.bytes.clear();
                             art_.mime = "image/jpeg";
-                            if (lastArtHash_ != 0) {
-                                art_.version++;
-                                lastArtHash_ = 0;
-                            }
+                            art_.version = 0;
+                            lastArtHash_ = 0;
                             next.hasArt = false;
-                            next.artVersion = art_.version;
+                            next.artVersion = 0;
                             next.accentColor = accent;
                         } else {
                             if (hash != lastArtHash_) {
                                 art_.bytes = std::move(bytes);
                                 art_.mime = std::move(mime);
-                                art_.version++;
+                                art_.version = hash;
                                 lastArtHash_ = hash;
+                            }
+                            if (hash != prevTrackArtHash_) {
+                                artRetryCount_ = 0; // Fresh cover arrived
                             }
                             next.hasArt = true;
                             next.artVersion = art_.version;
@@ -398,10 +416,10 @@ void MediaController::WorkerLoop() {
                     cachedArtTrackKey_.clear();
                     art_.bytes.clear();
                     art_.mime = "image/jpeg";
-                    if (lastArtHash_ != 0) {
-                        art_.version++;
-                        lastArtHash_ = 0;
-                    }
+                    art_.version = 0;
+                    lastArtHash_ = 0;
+                    prevTrackArtHash_ = 0;
+                    artRetryCount_ = 0;
                 }
                 next.artVersion = art_.version;
                 next.hasArt = false;

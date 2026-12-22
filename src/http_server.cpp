@@ -135,7 +135,7 @@ void HttpServer::SetupRoutes(const std::string& dataDirUtf8) {
             return;
         }
         res.set_header("ETag", etag);
-        res.set_header("Cache-Control", "public, max-age=3600");
+        res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
         res.set_content(reinterpret_cast<const char*>(art.bytes.data()), art.bytes.size(), art.mime);
     });
 

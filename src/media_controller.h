@@ -89,6 +89,8 @@ private:
     ArtData art_;
     std::string cachedArtTrackKey_;
     uint64_t lastArtHash_ = 0;
+    uint64_t prevTrackArtHash_ = 0;
+    int artRetryCount_ = 0;
     StateListener listener_;
 };
 
