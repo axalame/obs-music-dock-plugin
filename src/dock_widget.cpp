@@ -20,6 +20,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShowEvent>
 #include <QSlider>
 #include <QStyle>
 #include <QTimer>
@@ -114,11 +115,22 @@ DockWidget::DockWidget(
 
 bool DockWidget::event(QEvent* e) {
     if (e && static_cast<int>(e->type()) == static_cast<int>(QEvent::User) + static_cast<int>(QEvent::Close)) {
-        hide();
+        // Do NOT call hide() on the child widget itself: OBSDock manages dock visibility
+        // and won't call show() on the inner widget when reopened from the Docks menu.
+        if (progressTimer_) progressTimer_->stop();
         e->accept();
         return true;
     }
     return QWidget::event(e);
+}
+
+void DockWidget::showEvent(QShowEvent* e) {
+    QWidget::showEvent(e);
+    if (progressTimer_ && !progressTimer_->isActive()) {
+        progressTimer_->start();
+    }
+    RefreshMediaPreview();
+    UpdateServerStatus();
 }
 
 void DockWidget::ApplyThemeStyle() {

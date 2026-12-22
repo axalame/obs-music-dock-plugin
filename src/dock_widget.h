@@ -40,6 +40,7 @@ public slots:
 
 protected:
     bool event(QEvent* e) override;
+    void showEvent(QShowEvent* e) override;
 
 private:
     void BuildUi();

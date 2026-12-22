@@ -95,14 +95,16 @@ bool obs_module_load(void) {
     if (g_server->IsRunning()) {
         blog(
             LOG_INFO,
-            "[obs-music-dock] Loaded v2.0.0 | server=http://127.0.0.1:%d | data=%s",
+            "[obs-music-dock] Loaded v%s | server=http://127.0.0.1:%d | data=%s",
+            PLUGIN_VERSION,
             g_server->Port(),
             dataDir.c_str()
         );
     } else {
         blog(
             LOG_WARNING,
-            "[obs-music-dock] Loaded v2.0.0 | HTTP server FAILED: %s | data=%s",
+            "[obs-music-dock] Loaded v%s | HTTP server FAILED: %s | data=%s",
+            PLUGIN_VERSION,
             g_server->LastError().c_str(),
             dataDir.c_str()
         );
