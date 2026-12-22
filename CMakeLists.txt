@@ -55,8 +55,8 @@ if(MSVC)
 endif()
 
 if(OBS_SDK_DIR)
-  if(NOT EXISTS "${OBS_SDK_DIR}/include/obs-module.h")
-    message(FATAL_ERROR "OBS_SDK_DIR '${OBS_SDK_DIR}' is missing include/obs-module.h")
+  if(NOT EXISTS "${OBS_SDK_DIR}/include/libobs/obs-module.h" AND NOT EXISTS "${OBS_SDK_DIR}/include/obs-module.h")
+    message(FATAL_ERROR "OBS_SDK_DIR '${OBS_SDK_DIR}' is missing obs-module.h")
   endif()
   target_include_directories(${PROJECT_NAME} PRIVATE
     "${OBS_SDK_DIR}/include"
