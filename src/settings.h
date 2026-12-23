@@ -42,6 +42,13 @@ struct Settings {
     // Optional server port (default 18789)
     int port = 18789;
 
+    // Twir chat command (!трек) integration (public OAuth PKCE client, no secret)
+    bool twirEnabled = true;
+    std::string twirVariableName = "current_track";
+    std::string twirFormat = "{artist} — {title}";
+    std::string twirPausedText = "Сейчас ничего не играет";
+    std::string twirClientId = "yNkG6fO0iv0YeYYNc1IJn7WYYJgXJBMoFK4Me3nnIUc";
+
     json ToJson() const;
     void ApplyPatch(const json& patch);
     static Settings FromJson(const json& data);

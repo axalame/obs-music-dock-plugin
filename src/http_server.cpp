@@ -35,6 +35,22 @@ void AddCorsHeaders(httplib::Response& res) {
     res.set_header("Access-Control-Allow-Headers", "Content-Type");
 }
 
+std::string EscapeHtml(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (char c : input) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 void EventHub::Publish(const std::string& eventName, const std::string& jsonPayload) {
@@ -71,8 +87,8 @@ bool EventHub::WaitNext(uint64_t& lastSeq, std::string& outFormattedSse, int tim
     return true;
 }
 
-HttpServer::HttpServer(SettingsStore& settingsStore, MediaController& mediaController)
-    : settingsStore_(settingsStore), mediaController_(mediaController) {}
+HttpServer::HttpServer(SettingsStore& settingsStore, MediaController& mediaController, TwirSync& twirSync)
+    : settingsStore_(settingsStore), mediaController_(mediaController), twirSync_(twirSync) {}
 
 HttpServer::~HttpServer() {
     Stop();
@@ -176,6 +192,61 @@ void HttpServer::SetupRoutes(const std::string& dataDirUtf8) {
         AddCorsHeaders(res);
         BroadcastTest();
         res.set_content(R"({"status":"ok"})", "application/json; charset=utf-8");
+    });
+
+    // Twir OAuth callback & status API
+    server_.Get("/api/twir/status", [this](const httplib::Request&, httplib::Response& res) {
+        AddCorsHeaders(res);
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(twirSync_.GetStatus().ToJson().dump(), "application/json; charset=utf-8");
+    });
+
+    server_.Post("/api/twir/sync", [this](const httplib::Request&, httplib::Response& res) {
+        AddCorsHeaders(res);
+        twirSync_.ForceResync(mediaController_.GetState());
+        res.set_content(R"({"status":"ok"})", "application/json; charset=utf-8");
+    });
+
+    server_.Post("/api/twir/disconnect", [this](const httplib::Request&, httplib::Response& res) {
+        AddCorsHeaders(res);
+        twirSync_.Disconnect();
+        res.set_content(R"({"status":"ok"})", "application/json; charset=utf-8");
+    });
+
+    server_.Get("/api/twir/callback", [this](const httplib::Request& req, httplib::Response& res) {
+        std::string code = req.has_param("code") ? req.get_param_value("code") : "";
+        std::string state = req.has_param("state") ? req.get_param_value("state") : "";
+        std::string oauthErr = req.has_param("error") ? req.get_param_value("error") : "";
+
+        bool ok = false;
+        std::string msg;
+        if (!oauthErr.empty()) {
+            msg = "Авторизация отменена: " + oauthErr;
+        } else {
+            auto result = twirSync_.HandleOAuthCallback(code, state);
+            ok = result.first;
+            msg = result.second;
+            if (ok) {
+                twirSync_.ForceResync(mediaController_.GetState());
+            }
+        }
+
+        std::string color = ok ? "#3fb950" : "#f85149";
+        std::string title = ok ? "Twir подключён" : "Ошибка подключения Twir";
+        std::string html =
+            "<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><title>" + title + "</title>"
+            "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+            "background:#0d1016;color:#f0f3f8;font-family:'Segoe UI',system-ui,sans-serif;}"
+            ".card{background:#181c24;border:1px solid rgba(255,255,255,0.12);border-radius:16px;"
+            "padding:28px 34px;text-align:center;max-width:420px;box-shadow:0 20px 44px rgba(0,0,0,0.5);}"
+            "h1{margin:0 0 10px;font-size:20px;color:" + color + ";}"
+            "p{margin:0;color:rgba(255,255,255,0.75);font-size:14px;line-height:1.5;}</style></head>"
+            "<body><div class='card'><h1>" + title + "</h1><p>" + EscapeHtml(msg) +
+            "<br>Эту вкладку можно закрыть.</p></div></body></html>";
+
+        res.set_header("Cache-Control", "no-store");
+        res.status = ok ? 200 : 400;
+        res.set_content(html, "text/html; charset=utf-8");
     });
 
     // Server-Sent Events stream for instant updates

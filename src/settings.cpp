@@ -131,6 +131,11 @@ json Settings::ToJson() const {
         {"animationDir", animationDir},
         {"trackChangeAnim", trackChangeAnim},
         {"port", port},
+        {"twirEnabled", twirEnabled},
+        {"twirVariableName", twirVariableName},
+        {"twirFormat", twirFormat},
+        {"twirPausedText", twirPausedText},
+        {"twirClientId", twirClientId},
     };
 }
 
@@ -223,6 +228,25 @@ void Settings::ApplyPatch(const json& patch) {
     }
     if (patch.contains("port") && patch["port"].is_number()) {
         port = ClampVal(patch["port"].get<int>(), 1024, 65535);
+    }
+    if (patch.contains("twirEnabled") && patch["twirEnabled"].is_boolean()) {
+        twirEnabled = patch["twirEnabled"].get<bool>();
+    }
+    if (patch.contains("twirVariableName") && patch["twirVariableName"].is_string()) {
+        std::string v = patch["twirVariableName"].get<std::string>();
+        if (!v.empty() && v.size() <= 50) twirVariableName = v;
+    }
+    if (patch.contains("twirFormat") && patch["twirFormat"].is_string()) {
+        std::string f = patch["twirFormat"].get<std::string>();
+        if (!f.empty() && f.size() <= 200) twirFormat = f;
+    }
+    if (patch.contains("twirPausedText") && patch["twirPausedText"].is_string()) {
+        std::string p = patch["twirPausedText"].get<std::string>();
+        if (p.size() <= 200) twirPausedText = p;
+    }
+    if (patch.contains("twirClientId") && patch["twirClientId"].is_string()) {
+        std::string cid = patch["twirClientId"].get<std::string>();
+        if (!cid.empty() && cid.size() <= 128) twirClientId = cid;
     }
 }
 

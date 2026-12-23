@@ -19,13 +19,23 @@ for (const file of ['data/overlay.html', 'data/index.html']) {
   console.log(`PASS: ${file} syntax & safety checks`);
 }
 
-// Verify CMakeLists.txt lists all src/*.cpp files
+// Verify CMakeLists.txt lists all src/*.cpp files and required Windows libs for Twir
 const cmake = fs.readFileSync('CMakeLists.txt', 'utf8');
 const cppFiles = fs.readdirSync('src').filter(f => f.endsWith('.cpp'));
 for (const cpp of cppFiles) {
   assert.ok(cmake.includes(`src/${cpp}`), `CMakeLists.txt missing src/${cpp}`);
 }
-console.log(`PASS: CMakeLists.txt references all ${cppFiles.length} C++ sources`);
+assert.ok(cmake.includes('winhttp'), 'CMakeLists.txt missing winhttp');
+assert.ok(cmake.includes('bcrypt'), 'CMakeLists.txt missing bcrypt');
+console.log(`PASS: CMakeLists.txt references all ${cppFiles.length} C++ sources + winhttp/bcrypt`);
+
+// Verify Twir OAuth PKCE callback route and no client secrets
+const httpCpp = fs.readFileSync('src/http_server.cpp', 'utf8');
+const twirCpp = fs.readFileSync('src/twir_sync.cpp', 'utf8');
+assert.ok(httpCpp.includes('/api/twir/callback'), 'http_server.cpp missing /api/twir/callback');
+assert.ok(twirCpp.includes('code_challenge_method=S256'), 'twir_sync.cpp missing PKCE S256');
+assert.ok(!twirCpp.includes('client_secret'), 'twir_sync.cpp should use public PKCE client without secret');
+console.log('PASS: Twir OAuth PKCE checks');
 
 const expectedThemes = ['card', 'bar', 'backdrop', 'float'];
 const overlayHtml = fs.readFileSync('data/overlay.html', 'utf8');

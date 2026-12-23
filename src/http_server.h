@@ -10,6 +10,7 @@
 #include "httplib.h"
 #include "media_controller.h"
 #include "settings.h"
+#include "twir_sync.h"
 
 namespace obs_music_dock {
 
@@ -32,7 +33,7 @@ private:
 
 class HttpServer {
 public:
-    HttpServer(SettingsStore& settingsStore, MediaController& mediaController);
+    HttpServer(SettingsStore& settingsStore, MediaController& mediaController, TwirSync& twirSync);
     ~HttpServer();
 
     HttpServer(const HttpServer&) = delete;
@@ -54,6 +55,7 @@ private:
 
     SettingsStore& settingsStore_;
     MediaController& mediaController_;
+    TwirSync& twirSync_;
     EventHub hub_;
 
     httplib::Server server_;

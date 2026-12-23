@@ -9,12 +9,14 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
@@ -28,6 +30,7 @@
 #include <QSlider>
 #include <QStyle>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QVariant>
 
@@ -216,12 +219,14 @@ DockWidget::DockWidget(
     SettingsStore& settingsStore,
     MediaController& mediaController,
     HttpServer& httpServer,
+    TwirSync& twirSync,
     QWidget* parent
 )
     : QWidget(parent),
       settingsStore_(settingsStore),
       mediaController_(mediaController),
-      httpServer_(httpServer) {
+      httpServer_(httpServer),
+      twirSync_(twirSync) {
     overlayUrl_ = "http://127.0.0.1:" + std::to_string(httpServer_.Port()) + "/overlay.html";
 
     BuildUi();
@@ -229,6 +234,7 @@ DockWidget::DockWidget(
     RefreshFromSettings();
     RefreshMediaPreview();
     UpdateServerStatus();
+    UpdateTwirStatus();
 
     progressTimer_ = new QTimer(this);
     progressTimer_->setInterval(250);
@@ -406,6 +412,17 @@ void DockWidget::ApplyThemeStyle(const std::string& accentHex) {
             padding: 5px 10px;
             color: #ffffff;
             font-size: 12px;
+        }
+        QLineEdit {
+            background: rgba(10, 12, 18, 175);
+            border: 1px solid rgba(255, 255, 255, 38);
+            border-radius: 8px;
+            padding: 5px 9px;
+            color: #ffffff;
+            font-size: 12px;
+        }
+        QLineEdit:focus {
+            border-color: %1;
         }
         QComboBox:hover {
             border-color: rgba(255, 255, 255, 72);
@@ -740,6 +757,80 @@ void DockWidget::BuildUi() {
     connect(copyBtn, &QPushButton::clicked, this, &DockWidget::CopyOverlayUrl);
 
     layout->addWidget(visCard);
+
+    // ─── Twir (!трек) Card ───
+    layout->addWidget(CreateSectionTitle("TWIR (!ТРЕК)", root));
+    auto* twirCard = CreateCard(root);
+    auto* twirLayout = new QVBoxLayout(twirCard);
+    twirLayout->setContentsMargins(14, 14, 14, 14);
+    twirLayout->setSpacing(10);
+
+    auto* twirHdr = new QHBoxLayout();
+    auto* twirTitle = new QLabel("Статус подключения", twirCard);
+    twirTitle->setObjectName("rowLabel");
+    twirStatusLabel_ = new QLabel("● Не подключён", twirCard);
+    twirStatusLabel_->setObjectName("serverErr");
+    twirHdr->addWidget(twirTitle);
+    twirHdr->addStretch();
+    twirHdr->addWidget(twirStatusLabel_);
+    twirLayout->addLayout(twirHdr);
+
+    twirSyncedLabel_ = new QLabel("", twirCard);
+    twirSyncedLabel_->setStyleSheet("color: rgba(255,255,255,148); font-size: 11px;");
+    twirSyncedLabel_->setWordWrap(true);
+    twirLayout->addWidget(twirSyncedLabel_);
+
+    addRightCheck(twirLayout, "Синхронизировать трек", twirEnabledCheck_, twirCard);
+
+    twirFormatEdit_ = new QLineEdit(twirCard);
+    twirFormatEdit_->setPlaceholderText("{artist} — {title}");
+    twirFormatEdit_->setFixedWidth(165);
+    twirLayout->addWidget(CreateControlRow("Шаблон", twirFormatEdit_, nullptr, twirCard));
+
+    twirPausedEdit_ = new QLineEdit(twirCard);
+    twirPausedEdit_->setPlaceholderText("Сейчас ничего не играет");
+    twirPausedEdit_->setFixedWidth(165);
+    twirLayout->addWidget(CreateControlRow("На паузе", twirPausedEdit_, nullptr, twirCard));
+
+    auto* twirBtnRow = new QHBoxLayout();
+    twirBtnRow->setSpacing(8);
+    twirConnectBtn_ = new QPushButton("Подключить Twir", twirCard);
+    twirConnectBtn_->setObjectName("primaryBtn");
+    twirSyncBtn_ = new QPushButton("Обновить", twirCard);
+    twirBtnRow->addWidget(twirConnectBtn_, 1);
+    twirBtnRow->addWidget(twirSyncBtn_);
+    twirLayout->addLayout(twirBtnRow);
+
+    connect(twirEnabledCheck_, &QCheckBox::toggled, this, [this](bool v) {
+        if (updatingUi_) return;
+        PushSettingsPatch({{"twirEnabled", v}});
+        if (v) twirSync_.ForceResync(mediaController_.GetState());
+    });
+    connect(twirFormatEdit_, &QLineEdit::editingFinished, this, [this]() {
+        if (updatingUi_) return;
+        PushSettingsPatch({{"twirFormat", twirFormatEdit_->text().toStdString()}});
+        twirSync_.ForceResync(mediaController_.GetState());
+    });
+    connect(twirPausedEdit_, &QLineEdit::editingFinished, this, [this]() {
+        if (updatingUi_) return;
+        PushSettingsPatch({{"twirPausedText", twirPausedEdit_->text().toStdString()}});
+        twirSync_.ForceResync(mediaController_.GetState());
+    });
+    connect(twirConnectBtn_, &QPushButton::clicked, this, [this]() {
+        TwirStatus st = twirSync_.GetStatus();
+        if (st.connected) {
+            twirSync_.Disconnect();
+        } else {
+            std::string url = twirSync_.BeginOAuthFlow(httpServer_.Port());
+            QDesktopServices::openUrl(QUrl(ToQString(url)));
+            actionFeedbackLabel_->setText("Откройте браузер и подтвердите доступ Twir");
+        }
+    });
+    connect(twirSyncBtn_, &QPushButton::clicked, this, [this]() {
+        twirSync_.ForceResync(mediaController_.GetState());
+    });
+
+    layout->addWidget(twirCard);
     layout->addStretch();
 
     scroll->setWidget(root);
@@ -918,6 +1009,10 @@ void DockWidget::RefreshFromSettings() {
     progressCheck_->setChecked(s.showProgress);
     autoShowCheck_->setChecked(s.autoShow);
     trackAnimCheck_->setChecked(s.trackChangeAnim);
+
+    if (twirEnabledCheck_) twirEnabledCheck_->setChecked(s.twirEnabled);
+    if (twirFormatEdit_ && !twirFormatEdit_->hasFocus()) twirFormatEdit_->setText(ToQString(s.twirFormat));
+    if (twirPausedEdit_ && !twirPausedEdit_->hasFocus()) twirPausedEdit_->setText(ToQString(s.twirPausedText));
 
     updatingUi_ = false;
 
@@ -1134,6 +1229,36 @@ void DockWidget::AddOrUpdateOverlaySource() {
     obs_source_release(created);
 }
 
+void DockWidget::UpdateTwirStatus() {
+    if (!twirStatusLabel_ || !twirConnectBtn_ || !twirSyncedLabel_) return;
+    TwirStatus st = twirSync_.GetStatus();
+    if (st.connected) {
+        twirStatusLabel_->setObjectName(st.lastError.empty() ? "serverOk" : "serverErr");
+        twirStatusLabel_->setText("● " + ToQString(st.statusText));
+        twirStatusLabel_->setToolTip(ToQString(st.lastError));
+        twirConnectBtn_->setText("Отключить Twir");
+        twirSyncBtn_->setEnabled(true);
+        if (!st.lastSyncedText.empty()) {
+            twirSyncedLabel_->setText("В чате !трек → " + ToQString(st.lastSyncedText));
+        } else if (!st.lastError.empty()) {
+            twirSyncedLabel_->setText("Ошибка: " + ToQString(st.lastError));
+        } else {
+            twirSyncedLabel_->setText("Переменная: " + ToQString(st.variableName));
+        }
+    } else {
+        twirStatusLabel_->setObjectName("serverErr");
+        twirStatusLabel_->setText("● " + ToQString(st.statusText));
+        twirStatusLabel_->setToolTip(ToQString(st.lastError));
+        twirConnectBtn_->setText("Подключить Twir");
+        twirSyncBtn_->setEnabled(false);
+        twirSyncedLabel_->setText(st.lastError.empty()
+            ? "Войдите через браузер (OAuth PKCE) — переменная current_track обновится автоматически."
+            : ToQString(st.lastError));
+    }
+    twirStatusLabel_->style()->unpolish(twirStatusLabel_);
+    twirStatusLabel_->style()->polish(twirStatusLabel_);
+}
+
 void DockWidget::OnExternalStateChanged() {
     RefreshMediaPreview();
 }
@@ -1141,6 +1266,10 @@ void DockWidget::OnExternalStateChanged() {
 void DockWidget::OnExternalSettingsChanged() {
     RefreshFromSettings();
     RefreshMediaPreview();
+}
+
+void DockWidget::OnExternalTwirStatusChanged() {
+    UpdateTwirStatus();
 }
 
 } // namespace obs_music_dock

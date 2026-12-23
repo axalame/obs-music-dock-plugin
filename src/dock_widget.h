@@ -11,10 +11,12 @@
 #include "http_server.h"
 #include "media_controller.h"
 #include "settings.h"
+#include "twir_sync.h"
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QShowEvent;
@@ -44,6 +46,7 @@ public:
         SettingsStore& settingsStore,
         MediaController& mediaController,
         HttpServer& httpServer,
+        TwirSync& twirSync,
         QWidget* parent = nullptr
     );
     ~DockWidget() override = default;
@@ -51,6 +54,7 @@ public:
 public slots:
     void OnExternalStateChanged();
     void OnExternalSettingsChanged();
+    void OnExternalTwirStatusChanged();
 
 protected:
     bool event(QEvent* e) override;
@@ -67,11 +71,13 @@ private:
     void AddOrUpdateOverlaySource();
     void CopyOverlayUrl();
     void UpdateServerStatus();
+    void UpdateTwirStatus();
     void UpdateColorSwatchButton(QPushButton* btn, const std::string& hexColor);
 
     SettingsStore& settingsStore_;
     MediaController& mediaController_;
     HttpServer& httpServer_;
+    TwirSync& twirSync_;
 
     bool updatingUi_ = false;
     uint64_t lastArtVersion_ = 0;
@@ -129,6 +135,15 @@ private:
     QComboBox* durationCombo_ = nullptr;
     QComboBox* animDirCombo_ = nullptr;
     QCheckBox* trackAnimCheck_ = nullptr;
+
+    // Twir integration controls
+    QLabel* twirStatusLabel_ = nullptr;
+    QLabel* twirSyncedLabel_ = nullptr;
+    QCheckBox* twirEnabledCheck_ = nullptr;
+    QLineEdit* twirFormatEdit_ = nullptr;
+    QLineEdit* twirPausedEdit_ = nullptr;
+    QPushButton* twirConnectBtn_ = nullptr;
+    QPushButton* twirSyncBtn_ = nullptr;
 
     QTimer* progressTimer_ = nullptr;
 };

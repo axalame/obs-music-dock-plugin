@@ -22,6 +22,8 @@ add_library(${PROJECT_NAME} MODULE
   src/media_controller.cpp
   src/http_server.h
   src/http_server.cpp
+  src/twir_sync.h
+  src/twir_sync.cpp
   src/dock_widget.h
   src/dock_widget.cpp
 )
@@ -80,6 +82,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   Qt6::Widgets
   windowsapp
   windowscodecs
+  winhttp
+  bcrypt
   ole32
   ws2_32
   crypt32
